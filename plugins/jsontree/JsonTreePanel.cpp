@@ -51,11 +51,11 @@ qint64 monotonicNow()
 
 } // namespace
 
-JsonTreePanel::JsonTreePanel(IPanelHost *panelHost, JsonTreeModel *model, JsonFramer *framer,
+JsonTreePanel::JsonTreePanel(IPanelHost *panelHost, JsonTreeModel *model, QHash<quint8, JsonStreamFramer> *framers,
                              QWidget *parent)
     : PanelWidget(panelHost, parent)
     , m_model(model)
-    , m_framer(framer)
+    , m_framers(framers)
 {
     setPanelTitle(tr("JSON"));
 
@@ -117,7 +117,8 @@ JsonTreePanel::JsonTreePanel(IPanelHost *panelHost, JsonTreeModel *model, JsonFr
 
     connect(m_clearButton, &QToolButton::clicked, this, [this] {
         m_model->clear();
-        m_framer->reset();
+        for (auto &framer : *m_framers)
+            framer.reset();
         updateStatus();
     });
 
@@ -243,7 +244,13 @@ void JsonTreePanel::updateIcons()
 
 void JsonTreePanel::updateStatus()
 {
-    const JsonFramer::Counters &counters = m_framer->counters();
+    JsonFramer::Counters counters;
+    for (const auto &framer : std::as_const(*m_framers)) {
+        counters.documents += framer.counters().documents;
+        counters.textLines += framer.counters().textLines;
+        counters.malformed += framer.counters().malformed;
+        counters.abandoned += framer.counters().abandoned;
+    }
 
     m_status->setText(tr("%1 fields · %2 documents").arg(m_model->nodeCount())
                           .arg(m_model->documents()));

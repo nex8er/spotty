@@ -3,6 +3,7 @@
  * \brief Тесты проводки панели разбора JSON: чтение потока, троттлинг, настройки.
  */
 #include "JsonRateDelegate.h"
+#include "JsonStreamFramer.h"
 #include "JsonTreePanel.h"
 #include "JsonTreePlugin.h"
 #include "JsonTreeView.h"
@@ -11,6 +12,7 @@
 #include "support/TestSupport.h"
 
 #include <spotty/data/JsonTreeModel.h>
+#include <terminal/TerminalBuffer.h>
 
 #include <gtest/gtest.h>
 
@@ -339,4 +341,207 @@ TEST(JsonRateDelegateTest, StripsTextSoItCanDrawItItself)
     probe.initStyleOption(&option, index);
 
     EXPECT_TRUE(option.text.isEmpty());
+}
+
+TEST(JsonTreePanel, FixedLengthFragmentsPreserveSpacesInsideStrings)
+{
+    Fixture fixture;
+    TerminalLine first = incoming(QStringLiteral(R"({"message":"hello )"));
+    first.raw = first.text.toUtf8();
+    TerminalLine second = incoming(QStringLiteral(R"( world","number":4})"));
+    second.raw = second.text.toUtf8();
+    fixture.host.appendTerminalLine(first);
+    fixture.host.appendTerminalLine(second);
+    settle();
+
+    QTreeWidget *tree = fixture.tree();
+    ASSERT_EQ(tree->topLevelItemCount(), 2);
+    const auto items = tree->findItems(QStringLiteral("message"), Qt::MatchExactly);
+    ASSERT_EQ(items.size(), 1);
+    EXPECT_EQ(items.first()->text(1), QStringLiteral("hello  world"));
+}
+
+TEST(JsonTreePanel, InterleavedMultilineDocumentsRemainIndependentPerSource)
+{
+    Fixture fixture;
+    const auto append = [&](const QString &text, quint8 source) {
+        TerminalLine line = incoming(text);
+        line.source = source;
+        line.raw = text.toUtf8() + '\n';
+        fixture.host.appendTerminalLine(line);
+    };
+    append(QStringLiteral("{"), 0);
+    append(QStringLiteral("{"), 1);
+    append(QStringLiteral(R"(  "first": 1)"), 0);
+    append(QStringLiteral(R"(  "second": 2)"), 1);
+    append(QStringLiteral("}"), 0);
+    append(QStringLiteral("}"), 1);
+    settle();
+
+    QTreeWidget *tree = fixture.tree();
+    EXPECT_EQ(tree->findItems(QStringLiteral("first"), Qt::MatchExactly).size(), 1);
+    EXPECT_EQ(tree->findItems(QStringLiteral("second"), Qt::MatchExactly).size(), 1);
+}
+
+TEST(JsonTreePanel, ParsesACompletedExistingLineWithoutWaitingForAnotherLine)
+{
+    Fixture fixture;
+    fixture.host.appendTerminalLine(incoming(QStringLiteral(R"({"answer":4)"), 0, false));
+    fixture.host.terminalLines[0] = incoming(QStringLiteral(R"({"answer":42})"));
+    Q_EMIT fixture.host.terminalLineFinalized(0);
+    settle();
+
+    const auto items = fixture.tree()->findItems(QStringLiteral("answer"), Qt::MatchExactly);
+    ASSERT_EQ(items.size(), 1);
+    EXPECT_EQ(items.first()->text(1), QStringLiteral("42"));
+}
+
+namespace {
+
+/**
+ * \brief Хост с настоящим буфером: порядок его сигналов важен для подписчика.
+ */
+class BufferPanelHost : public test::FakePanelHost
+{
+public:
+    explicit BufferPanelHost(const QString &path)
+        : FakePanelHost(path)
+    {
+        QObject::connect(&buffer, &TerminalBuffer::linesAppended, this,
+                         &IPanelHost::terminalLinesAppended);
+        QObject::connect(&buffer, &TerminalBuffer::lineFinalized, this,
+                         &IPanelHost::terminalLineFinalized);
+    }
+
+    qint64 firstLineNumber() const override { return buffer.firstLineNumber(); }
+    qint64 nextLineNumber() const override { return buffer.nextLineNumber(); }
+    bool line(qint64 number, TerminalLine *out) const override
+    {
+        const auto *line = buffer.line(number);
+        if (!line || !out)
+            return false;
+        out->text = line->text;
+        out->raw = line->raw;
+        out->monotonicNs = line->monotonicNs;
+        out->direction = line->direction;
+        out->source = line->source;
+        out->complete = line->complete;
+        return true;
+    }
+
+    TerminalBuffer buffer;
+};
+
+} // namespace
+
+TEST(JsonTreePanel, RealTerminalBufferDeliversSplitAndFinalizedLinesFromBothSources)
+{
+    test::TempDir dir;
+    BufferPanelHost host(dir.path());
+    JsonTreePlugin plugin;
+    QWidget *panel = plugin.createPanel(QStringLiteral("jsontree"), &host, nullptr);
+    ASSERT_NE(panel, nullptr);
+    host.buffer.append(QByteArrayLiteral(R"({"name":"green )"), DataDirection::Rx, 1, true, 1);
+    host.buffer.append(QByteArrayLiteral("{\"a\":1}\n"), DataDirection::Rx, 2, false, 0);
+    host.buffer.append(QByteArrayLiteral(R"( light"})"), DataDirection::Rx, 3, true, 1);
+    settle();
+
+    const auto *model = plugin.findChild<JsonTreeModel *>();
+    ASSERT_NE(model, nullptr);
+    EXPECT_EQ(model->documents(), 2);
+    QTreeWidget *tree = panel->findChild<QTreeWidget *>();
+    ASSERT_NE(tree, nullptr);
+    const auto items = tree->findItems(QStringLiteral("name"), Qt::MatchExactly);
+    ASSERT_EQ(items.size(), 1);
+    EXPECT_EQ(items.first()->text(1), QStringLiteral("green  light"));
+    delete panel;
+}
+
+TEST(JsonStreamFramer, FindsAdjacentDocumentsAcrossArbitraryBoundaries)
+{
+    JsonStreamFramer framer;
+    EXPECT_TRUE(framer.feed(QStringLiteral(R"(noise {"message":"one )"), 0).isEmpty());
+    const auto docs = framer.feed(QStringLiteral(R"( two"}{"next":2}[3,4]{"last":)"), 1);
+    ASSERT_EQ(docs.size(), 3);
+    EXPECT_EQ(docs[0].object().value(QStringLiteral("message")).toString(),
+              QStringLiteral("one  two"));
+    EXPECT_EQ(docs[1].object().value(QStringLiteral("next")).toInt(), 2);
+    EXPECT_TRUE(docs[2].isArray());
+    const auto final = framer.feed(QStringLiteral("5}"), 2);
+    ASSERT_EQ(final.size(), 1);
+    EXPECT_EQ(final[0].object().value(QStringLiteral("last")).toInt(), 5);
+}
+
+TEST(JsonStreamFramer, HandlesEscapesAndDoesNotCountFragmentsAsLines)
+{
+    JsonStreamFramer framer;
+    framer.setMaxPendingLines(2);
+    EXPECT_TRUE(framer.feed(QStringLiteral(R"({"value":"a\)"), 0).isEmpty());
+    EXPECT_TRUE(framer.feed(QStringLiteral(R"("{b})"), 1).isEmpty());
+    for (int i = 0; i < 250; ++i)
+        EXPECT_TRUE(framer.feed(QStringLiteral("x"), i + 2).isEmpty());
+    const auto docs = framer.feed(QStringLiteral(R"("})"), 252);
+    ASSERT_EQ(docs.size(), 1);
+    EXPECT_EQ(docs[0].object().value(QStringLiteral("value")).toString(),
+              QStringLiteral("a\"{b}") + QString(250, u'x'));
+}
+
+TEST(JsonStreamFramer, RecoversAfterTimeoutAndMalformedDocument)
+{
+    JsonStreamFramer framer;
+    framer.setPendingTimeoutMs(10);
+    EXPECT_TRUE(framer.feed(QStringLiteral("{"), 0).isEmpty());
+    const auto docs = framer.feed(QStringLiteral(R"({"broken":}{"good":1})"), 20'000'000);
+    ASSERT_EQ(docs.size(), 1);
+    EXPECT_EQ(docs.first().object().value(QStringLiteral("good")).toInt(), 1);
+    EXPECT_EQ(framer.counters().abandoned, 1u);
+    EXPECT_EQ(framer.counters().malformed, 1u);
+}
+
+TEST(JsonTreePanel, ParsesConsecutiveDocumentsWithoutLineSeparators)
+{
+    Fixture fixture;
+    TerminalLine first = incoming(QStringLiteral(R"({"a":1}{"b":2}{"c":)"));
+    first.raw = first.text.toUtf8();
+    TerminalLine second = incoming(QStringLiteral("3}"));
+    second.raw = second.text.toUtf8();
+    fixture.host.appendTerminalLine(first);
+    fixture.host.appendTerminalLine(second);
+    const auto *model = fixture.plugin.findChild<JsonTreeModel *>();
+    ASSERT_NE(model, nullptr);
+    EXPECT_EQ(model->documents(), 3);
+}
+
+TEST(JsonTreePanel, PauseDiscardsPartialDocumentsFromEverySource)
+{
+    Fixture fixture;
+    TerminalLine first = incoming(QStringLiteral(R"({"unfinished":)"));
+    first.raw = first.text.toUtf8();
+    first.source = 1;
+    fixture.host.appendTerminalLine(first);
+    auto *pause = fixture.panel->findChildren<QToolButton *>().value(0);
+    ASSERT_NE(pause, nullptr);
+    pause->click();
+    pause->click();
+    TerminalLine next = incoming(QStringLiteral(R"({"complete":42})"));
+    next.raw = next.text.toUtf8();
+    next.source = 1;
+    fixture.host.appendTerminalLine(next);
+    settle();
+    EXPECT_EQ(fixture.tree()->findItems(QStringLiteral("complete"), Qt::MatchExactly).size(), 1);
+}
+
+TEST(JsonStreamFramer, AbandonsOversizedOrOverlongDocumentsAndResumes)
+{
+    JsonStreamFramer framer;
+    framer.setMaxPendingLines(2);
+    EXPECT_TRUE(framer.feed(QStringLiteral("{\n\n\n"), 0).isEmpty());
+    EXPECT_EQ(framer.counters().abandoned, 1u);
+    const QString large = QStringLiteral("{\"x\":\"")
+                          + QString(JsonFramer::kMaxPendingBytes, u'x');
+    EXPECT_TRUE(framer.feed(large, 1).isEmpty());
+    EXPECT_EQ(framer.counters().abandoned, 2u);
+    const auto docs = framer.feed(QStringLiteral(R"({"ok":true})"), 2);
+    ASSERT_EQ(docs.size(), 1);
+    EXPECT_TRUE(docs.first().object().value(QStringLiteral("ok")).toBool());
 }

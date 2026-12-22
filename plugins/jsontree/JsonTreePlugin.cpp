@@ -26,6 +26,7 @@ constexpr auto kKeyPendingTimeout = "pendingTimeoutMs";
 JsonTreePlugin::JsonTreePlugin()
     : m_model(new JsonTreeModel(this))
 {
+    m_framingClock.start();
 }
 
 JsonTreePlugin::~JsonTreePlugin() = default;
@@ -57,46 +58,55 @@ QWidget *JsonTreePlugin::createPanel(const QString &panelId, IPanelHost *host, Q
         connect(host, &IPanelHost::settingsReset, this, &JsonTreePlugin::applySettings);
 
         connect(host, &IPanelHost::terminalLinesAppended, this,
-                [this](qint64 first, qint64 count) {
-                    // Читаем от того места, где остановились, а не от first: строки могли
-                    // появиться и до создания панели, а буфер мог подрезаться спереди.
-                    m_nextLine = qMax(m_nextLine, m_host->firstLineNumber());
-                    const qint64 end = first + count;
-
-                    while (m_nextLine < end) {
-                        TerminalLine line;
-                        if (!m_host->line(m_nextLine, &line)) {
-                            ++m_nextLine; // Строка уже вытеснена из буфера — не дождаться.
-                            continue;
-                        }
-                        // Источники вроде RTT режут строку на части не по границам данных.
-                        // Недописанную строку нельзя ни разбирать сейчас (половина документа
-                        // — это мусор), ни считать пройденной: останавливаемся на ней и
-                        // перечитываем при следующем сигнале, когда она достроится.
-                        if (!line.complete)
-                            break;
-                        // Пауза относится к разбору, а не к терминалу: устройство и журнал
-                        // продолжают работать. Номер строки всё равно продвигаем, иначе
-                        // после снятия паузы в дерево хлынул бы весь пропущенный поток.
-                        if (line.direction == DataDirection::Rx && !m_paused) {
-                            if (const auto document =
-                                    m_framer.feed(line.text, line.monotonicNs)) {
-                                m_model->feed(*document, line.monotonicNs);
-                            }
-                        }
-                        ++m_nextLine;
-                    }
-                });
+                [this](qint64, qint64) { processTerminalLines(); });
+        connect(host, &IPanelHost::terminalLineFinalized, this,
+                [this](qint64) { processTerminalLines(); });
     }
 
     if (panelId != QLatin1String("jsontree"))
         return nullptr;
 
-    auto *panel = new JsonTreePanel(host, m_model, &m_framer, parent);
+    auto *panel = new JsonTreePanel(host, m_model, &m_framers, parent);
     connect(panel, &JsonTreePanel::pauseChanged, this, [this](bool paused) {
         m_paused = paused;
+        for (auto &framer : m_framers)
+            framer.reset();
     });
     return panel;
+}
+
+void JsonTreePlugin::processTerminalLines()
+{
+    m_nextLine = qMax(m_nextLine, m_host->firstLineNumber());
+    const qint64 end = m_host->nextLineNumber();
+    while (m_nextLine < end) {
+        TerminalLine line;
+        if (!m_host->line(m_nextLine, &line)) {
+            ++m_nextLine;
+            continue;
+        }
+        if (!line.complete)
+            break;
+        if (line.direction == DataDirection::Rx && !m_paused) {
+            auto it = m_framers.find(line.source);
+            if (it == m_framers.end()) {
+                it = m_framers.insert(line.source, JsonStreamFramer());
+                it->setMaxPendingLines(m_maxPendingLines);
+                it->setPendingTimeoutMs(m_pendingTimeoutMs);
+            }
+            // Визуальная граница может возникнуть внутри JSON, например при ограничении
+            // длины строки или смене источника. Перенос добавляем только если он был в
+            // самом потоке; пустой raw оставлен для хостов, отдающих готовые строки.
+            QString fragment = line.text;
+            if (line.raw.isEmpty() || line.raw.endsWith('\n'))
+                fragment += u'\n';
+            // Часы транспорта начинаются заново при переподключении. Таймаут разборщика
+            // должен истекать и через переподключение, поэтому у плагина свои часы.
+            for (const QJsonDocument &document : it->feed(fragment, m_framingClock.nsecsElapsed()))
+                m_model->feed(document, line.monotonicNs);
+        }
+        ++m_nextLine;
+    }
 }
 
 void JsonTreePlugin::applySettings()
@@ -112,9 +122,12 @@ void JsonTreePlugin::applySettings()
     m_model->setMaxChildren(m_host->value(QLatin1String(kKeyMaxChildren),
                                           JsonTreeModel::kDefaultMaxChildren).toInt());
 
-    m_framer.setMaxPendingLines(m_host->value(QLatin1String(kKeyPendingLines), 200).toInt());
-    m_framer.setPendingTimeoutMs(
-        m_host->value(QLatin1String(kKeyPendingTimeout), 2000).toInt());
+    m_maxPendingLines = m_host->value(QLatin1String(kKeyPendingLines), 200).toInt();
+    m_pendingTimeoutMs = m_host->value(QLatin1String(kKeyPendingTimeout), 2000).toInt();
+    for (auto &framer : m_framers) {
+        framer.setMaxPendingLines(m_maxPendingLines);
+        framer.setPendingTimeoutMs(m_pendingTimeoutMs);
+    }
 }
 
 SettingsSchema JsonTreePlugin::settingsSchema() const

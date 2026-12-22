@@ -4,7 +4,10 @@
  */
 #pragma once
 
+#include "JsonStreamFramer.h"
 #include <spotty/ui/PanelWidget.h>
+
+#include <QHash>
 
 class QLabel;
 class QTimer;
@@ -12,7 +15,6 @@ class QToolButton;
 
 namespace spotty {
 
-class JsonFramer;
 class JsonTreeModel;
 class JsonTreeView;
 
@@ -36,7 +38,7 @@ class JsonTreePanel : public PanelWidget
     Q_OBJECT
 
 public:
-    JsonTreePanel(IPanelHost *panelHost, JsonTreeModel *model, JsonFramer *framer,
+    JsonTreePanel(IPanelHost *panelHost, JsonTreeModel *model, QHash<quint8, JsonStreamFramer> *framers,
                   QWidget *parent = nullptr);
 
     /// \brief Идёт ли разбор; плагин спрашивает это перед тем, как кормить модель.
@@ -79,7 +81,7 @@ private:
     void setFlashDuration(int milliseconds);
 
     JsonTreeModel *m_model = nullptr;
-    JsonFramer *m_framer = nullptr;
+    QHash<quint8, JsonStreamFramer> *m_framers = nullptr;
     JsonTreeView *m_view = nullptr;
 
     QToolButton *m_pauseButton = nullptr;

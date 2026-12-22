@@ -4,9 +4,11 @@
  */
 #pragma once
 
-#include <spotty/data/JsonFramer.h>
+#include "JsonStreamFramer.h"
 #include <spotty/ui/IPanelPlugin.h>
 
+#include <QElapsedTimer>
+#include <QHash>
 #include <QObject>
 
 namespace spotty {
@@ -17,7 +19,7 @@ class JsonTreeModel;
  * \class JsonTreePlugin
  * \brief Читает поток терминала, собирает документы JSON и раскладывает их в дерево.
  *
- * \par Модель и фреймер принадлежат плагину, а не панели
+ * \par Модель и фреймеры принадлежат плагину, а не панели
  *
  * Панель закрывают, а накопление должно продолжаться: вернувшись к панели, человек обязан
  * увидеть дерево, а не пустой экран. Та же причина, что у spotty::PlotterPlugin.
@@ -54,11 +56,17 @@ public:
     SettingsSchema settingsSchema() const override;
 
 private:
-    /// \brief Перечитать настройки в модель и фреймер.
+    /// \brief Перечитать настройки в модель и фреймеры.
     void applySettings();
 
+    /// \brief Разобрать завершённые строки общего терминала.
+    void processTerminalLines();
+
     JsonTreeModel *m_model = nullptr;
-    JsonFramer m_framer;
+    QHash<quint8, JsonStreamFramer> m_framers;
+    QElapsedTimer m_framingClock;
+    int m_maxPendingLines = 200;
+    int m_pendingTimeoutMs = 2000;
 
     IPanelHost *m_host = nullptr;
 
