@@ -4,6 +4,8 @@
  */
 #include "MainWindow.h"
 
+#include "SessionSettings.h"
+
 #include <spotty/data/Formatting.h>
 #include <spotty/api/INodeDiscovery.h>
 #include <spotty/api/IInterfacePlugin.h>
@@ -1214,12 +1216,8 @@ void MainWindow::applySettings()
         m_context.session->buffer()->setMaxLines(m_settings.maxLines);
         m_context.session->buffer()->setEncoding(encodingFromName(m_settings.encoding));
         m_context.session->setEchoEnabled(m_settings.localEcho);
-        m_context.session->setPacketizerMode(Packetizer::Mode(m_settings.packetizerMode));
-        m_context.session->setPacketizerTimeout(m_settings.packetizerTimeoutMs);
-        m_context.session->setPacketizerDelimiter(
-            QByteArray::fromHex(m_settings.packetizerDelimiterHex.toLatin1()));
-        m_context.session->setPacketizerFixedLength(m_settings.packetizerFixedLength);
     }
+    applyPacketizerSettings(m_settings, m_context.session, m_secondSession);
     for (auto *history : std::as_const(m_nodeHistories)) {
         history->setMaxLines(m_settings.maxLines);
         history->setEncoding(encodingFromName(m_settings.encoding));

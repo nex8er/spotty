@@ -49,6 +49,7 @@ qt_add_executable(spotty
     PanelPluginRegistry.h
     SchemaForm.cpp
     SchemaForm.h
+    SessionSettings.h
     ScrollMarkerBar.cpp
     ScrollMarkerBar.h
     SendBar.cpp

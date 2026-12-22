@@ -4,6 +4,7 @@
  */
 #include "support/FakeInterfacePlugin.h"
 #include "support/TestSupport.h"
+#include "../src/ui/SessionSettings.h"
 
 #include <InterfaceRegistry.h>
 #include <PluginManager.h>
@@ -599,4 +600,107 @@ TEST(Session, DestructionDoesNotDeliverQueuedStateCallbacks)
                      [&](ChannelState, const QString &) { ++callbacks; });
     delete session;
     EXPECT_EQ(callbacks, 0);
+}
+
+namespace {
+
+/**
+ * \brief Две независимые сессии, которые выводят данные в общий терминал.
+ */
+struct DualSessionFixture : Fixture
+{
+    Session second;
+    FakeChannel *firstChannel = nullptr;
+    FakeChannel *secondChannel = nullptr;
+
+    DualSessionFixture()
+        : second(&plugins, &registry)
+    {
+    }
+
+    bool openBoth()
+    {
+        if (!openDevice())
+            return false;
+        firstChannel = plugin.lastChannel;
+        second.setSharedBuffer(session.buffer(), 1);
+        second.setInterfaceId(kDeviceId);
+        second.open();
+        if (!waitFor([this] { return second.state() == ChannelState::Open; }))
+            return false;
+        secondChannel = plugin.lastChannel;
+        session.buffer()->clear();
+        return firstChannel && secondChannel;
+    }
+
+    bool inject(FakeChannel *channel, const QByteArray &data)
+    {
+        return QMetaObject::invokeMethod(channel, "injectData", Qt::BlockingQueuedConnection,
+                                         Q_ARG(QByteArray, data));
+    }
+
+    bool hasLine(quint8 source, const QString &text, bool requireComplete = true) const
+    {
+        const TerminalBuffer *buffer = session.buffer();
+        for (qint64 i = buffer->firstLineNumber(); i < buffer->nextLineNumber(); ++i) {
+            const auto *line = buffer->line(i);
+            if (line && line->source == source && line->text == text
+                && (!requireComplete || line->complete))
+                return true;
+        }
+        return false;
+    }
+};
+
+} // namespace
+
+TEST(SessionSettings, FixedLengthSplitsBothSourcesWithoutMixingTheirPendingData)
+{
+    DualSessionFixture fixture;
+    AppSettings settings;
+    settings.packetizerMode = int(Packetizer::Mode::FixedLength);
+    settings.packetizerFixedLength = 2;
+    applyPacketizerSettings(settings, &fixture.session, &fixture.second);
+    ASSERT_TRUE(fixture.openBoth());
+
+    ASSERT_TRUE(fixture.inject(fixture.firstChannel, QByteArrayLiteral("a")));
+    ASSERT_TRUE(fixture.inject(fixture.secondChannel, QByteArrayLiteral("bc")));
+    ASSERT_TRUE(waitFor([&] { return fixture.hasLine(1, QStringLiteral("bc")); }));
+    EXPECT_FALSE(fixture.hasLine(0, QStringLiteral("a"), false));
+    ASSERT_TRUE(fixture.inject(fixture.firstChannel, QByteArrayLiteral("d")));
+    EXPECT_TRUE(waitFor([&] { return fixture.hasLine(0, QStringLiteral("ad")); }));
+}
+
+TEST(SessionSettings, ChangedDelimiterAndTimeoutApplyToBothOpenSessions)
+{
+    int received = 0;
+    DualSessionFixture fixture;
+    ASSERT_TRUE(fixture.openBoth());
+    AppSettings settings;
+    settings.packetizerMode = int(Packetizer::Mode::Delimiter);
+    settings.packetizerDelimiterHex = QStringLiteral("3B");
+    applyPacketizerSettings(settings, &fixture.session, &fixture.second);
+    ASSERT_TRUE(fixture.inject(fixture.firstChannel, QByteArrayLiteral("one;")));
+    ASSERT_TRUE(fixture.inject(fixture.secondChannel, QByteArrayLiteral("two;")));
+    ASSERT_TRUE(waitFor([&] {
+        return fixture.hasLine(0, QStringLiteral("one;"))
+            && fixture.hasLine(1, QStringLiteral("two;"));
+    }));
+
+    settings.packetizerMode = int(Packetizer::Mode::InterByteTimeout);
+    settings.packetizerTimeoutMs = 200;
+    applyPacketizerSettings(settings, &fixture.session, &fixture.second);
+    QObject::connect(&fixture.session, &Session::dataReceived, &fixture.session,
+                     [&](const QByteArray &, qint64) { ++received; });
+    QObject::connect(&fixture.second, &Session::dataReceived, &fixture.second,
+                     [&](const QByteArray &, qint64) { ++received; });
+    ASSERT_TRUE(fixture.inject(fixture.firstChannel, QByteArrayLiteral("three")));
+    ASSERT_TRUE(fixture.inject(fixture.secondChannel, QByteArrayLiteral("four")));
+    ASSERT_TRUE(waitFor([&] { return received == 2; }));
+    EXPECT_FALSE(fixture.hasLine(0, QStringLiteral("three"), false));
+    EXPECT_FALSE(fixture.hasLine(1, QStringLiteral("four"), false));
+    EXPECT_TRUE(waitFor([&] {
+        return fixture.hasLine(0, QStringLiteral("three"))
+            && fixture.hasLine(1, QStringLiteral("four"));
+    }));
 }
