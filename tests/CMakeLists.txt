@@ -67,6 +67,9 @@ spotty_add_test(spotty-tests
         test_interface_registry.cpp
         test_session.cpp
         test_data_filter.cpp
+        test_nab_channel.cpp
+        "${CMAKE_SOURCE_DIR}/plugins/nab/NabChannel.cpp"
+        "${CMAKE_SOURCE_DIR}/plugins/nab/NabChannel.h"
         test_single_instance.cpp
         test_update_checker.cpp
         test_paths.cpp
@@ -85,7 +88,8 @@ spotty_add_test(spotty-tests
     LINK
         spotty-test-main
 )
-target_include_directories(spotty-tests PRIVATE "${CMAKE_SOURCE_DIR}/plugins/tcptunnel")
+target_include_directories(spotty-tests PRIVATE "${CMAKE_SOURCE_DIR}/plugins/tcptunnel"
+                                                "${CMAKE_SOURCE_DIR}/plugins/nab")
 target_compile_definitions(spotty-tests PRIVATE
     "SPOTTY_AGENT_DIR=\"${CMAKE_SOURCE_DIR}/agent\""
     "SPOTTY_AGENT_BINARIES_DIR=\"${CMAKE_SOURCE_DIR}/resources/agent\"")

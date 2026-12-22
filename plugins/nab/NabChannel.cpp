@@ -10,19 +10,10 @@ namespace spotty {
 
 namespace {
 
-constexpr int kPollIntervalMs = 10;
+constexpr int kIdlePollIntervalMs = 10;
 constexpr int kReadTimeoutMs = 5;
 constexpr int kWriteTimeoutMs = 500;
 constexpr int kReadChunkSize = 4096;
-constexpr quint32 kTimeoutError = 1460; // ERROR_TIMEOUT
-constexpr quint32 kSemaphoreTimeoutError = 121; // ERROR_SEM_TIMEOUT
-constexpr quint32 kWaitTimeoutError = 258; // WAIT_TIMEOUT
-
-bool isTimeout(quint32 errorCode)
-{
-    return errorCode == kTimeoutError || errorCode == kSemaphoreTimeoutError
-        || errorCode == kWaitTimeoutError;
-}
 
 } // namespace
 
@@ -58,7 +49,7 @@ bool NabChannel::open(const QVariantMap &settings, QString *error)
         return false;
     }
 
-    // Синхронный ReadPipe без лимита может ждать бесконечно. Это недопустимо даже в
+    // Синхронное чтение без лимита может ждать бесконечно. Это недопустимо даже в
     // отдельном потоке: остановка сессии должна закрываться сразу, а не зависеть от того,
     // решит ли устройство когда-нибудь послать следующий пакет.
     if (!LibusbKLibrary::instance().setTransferTimeout(m_handle, m_input.address,
@@ -76,9 +67,9 @@ bool NabChannel::open(const QVariantMap &settings, QString *error)
 
     m_clock.start();
     m_pollTimer = new QTimer(this);
-    m_pollTimer->setInterval(kPollIntervalMs);
+    m_pollTimer->setSingleShot(true);
     connect(m_pollTimer, &QTimer::timeout, this, &NabChannel::poll);
-    m_pollTimer->start();
+    m_pollTimer->start(0);
 
     setState(ChannelState::Open, tr("USB interface %1").arg(m_interfaceNumber));
     return true;
@@ -118,20 +109,24 @@ void NabChannel::poll()
     const LibusbKLibrary::TransferResult result =
         LibusbKLibrary::instance().read(m_handle, m_input.address, kReadChunkSize, &data);
 
-    // Таймаут пайпа может прийти вместе с уже частично полученными байтами (см.
-    // комментарий в LibusbKLibrary::read()) - их нужно отдать в любом случае, иначе
+    // Таймаут может прийти вместе с частично полученными байтами — их нужно отдать, иначе
     // получится ровно тот же эффект, что раньше: конец предыдущего JSON-пакета
     // склеивается с серединой следующего, потому что кусок между ними тихо пропал
     // здесь, а не был потерян на шине или в прошивке.
     if (!data.isEmpty())
         Q_EMIT dataReceived(data, m_clock.nsecsElapsed());
 
-    if (result.ok)
+    if (!result.ok && !LibusbKLibrary::isTimeoutError(result.errorCode)) {
+        handleTransferFailure(result.errorCode, true);
         return;
+    }
 
-    if (isTimeout(result.errorCode))
-        return;
-    handleTransferFailure(result.errorCode, true);
+    // После короткого USB-пакета в устройстве уже может ждать следующий. Пауза между
+    // такими пакетами ограничивала поток десятками килобайт в секунду; уступаем циклу
+    // событий и читаем снова сразу. При пустом чтении сохраняем паузу, чтобы не опрашивать
+    // простаивающее устройство непрерывно.
+    if (m_pollTimer && m_state == ChannelState::Open)
+        m_pollTimer->start(data.isEmpty() ? kIdlePollIntervalMs : 0);
 }
 
 void NabChannel::releaseHandle()

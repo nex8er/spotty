@@ -1,6 +1,6 @@
 /**
  * \file LibusbKLibrary.h
- * \brief Тонкая обёртка над libusbK, загружаемой в рантайме.
+ * \brief Общий интерфейс USB-бэкендов NAB.
  */
 #pragma once
 
@@ -12,11 +12,10 @@ namespace spotty {
 
 /**
  * \class LibusbKLibrary
- * \brief Доступ к vendor-specific интерфейсам NAB через драйвер libusbK.
+ * \brief Доступ к USB-интерфейсам NAB через libusbK на Windows и libusb на macOS.
  *
- * Библиотека libusbK.dll ставится драйвером устройства, а не приложением. Зависимость
- * намеренно динамическая: собранный Spotty остаётся запускаемым и на компьютере без NAB.
- * Все объявления ABI здесь минимальны и соответствуют публичному libusbk.h 3.0.
+ * На Windows libusbK.dll загружается в рантайме; на macOS libusb включается
+ * в приложение при сборке.
  */
 class LibusbKLibrary
 {
@@ -57,7 +56,7 @@ public:
     /// \return Общий экземпляр обёртки для процесса.
     static LibusbKLibrary &instance();
 
-    /// \return true, когда установленная libusbK совместима с нужным минимумом API.
+    /// \return true, когда USB-бэкенд готов к работе.
     bool isAvailable();
 
     /// \brief Найти все пригодные для терминала интерфейсы NAB.
@@ -67,7 +66,7 @@ public:
      * \brief Открыть ранее обнаруженный интерфейс.
      * \param identity Устойчивый ключ физического устройства.
      * \param interfaceNumber Номер USB-интерфейса.
-     * \param handle Куда вернуть ручку libusbK.
+     * \param handle Куда вернуть ручку USB-бэкенда.
      * \param input Куда вернуть bulk IN endpoint.
      * \param output Куда вернуть bulk OUT endpoint.
      * \param error Текст причины отказа.
@@ -88,10 +87,13 @@ public:
     /// \brief Записать данные в bulk OUT endpoint.
     TransferResult write(void *handle, quint8 endpoint, const QByteArray &data);
 
-    /// \brief Определить, что код Windows означает потерю устройства.
+    /// \brief Определить, что передача завершилась по таймауту.
+    static bool isTimeoutError(quint32 errorCode);
+
+    /// \brief Определить, что код означает потерю устройства.
     static bool isDisconnectError(quint32 errorCode);
 
-    /// \brief Преобразовать системный код Windows в краткий текст.
+    /// \brief Преобразовать код USB-бэкенда в краткий текст.
     static QString errorText(quint32 errorCode);
 
 private:

@@ -24,9 +24,8 @@ add_subdirectory(jlinkrtt)
 # у jlinkrtt, и по той же причине: он ставится отдельно и есть не на каждой машине.
 add_subdirectory(clican)
 
-# NAB использует установленный драйвер libusbK и Windows API. На остальных платформах
-# устройства с этим драйвером не бывает, поэтому не добавляем в сборку пустой модуль.
-if(WIN32)
+# NAB использует libusbK на Windows и libusb на macOS.
+if(WIN32 OR APPLE)
     add_subdirectory(nab)
 endif()
 

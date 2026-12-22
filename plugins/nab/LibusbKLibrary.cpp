@@ -502,6 +502,12 @@ LibusbKLibrary::TransferResult LibusbKLibrary::write(void *handle, quint8 endpoi
     return result;
 }
 
+bool LibusbKLibrary::isTimeoutError(quint32 errorCode)
+{
+    return errorCode == ERROR_TIMEOUT || errorCode == ERROR_SEM_TIMEOUT
+        || errorCode == WAIT_TIMEOUT;
+}
+
 bool LibusbKLibrary::isDisconnectError(quint32 errorCode)
 {
     return errorCode == ERROR_DEVICE_NOT_CONNECTED || errorCode == ERROR_FILE_NOT_FOUND

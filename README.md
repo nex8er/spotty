@@ -91,8 +91,11 @@ Qt 6, в котором плагинами добавляются и транс�
 
 ### macOS
 
+Для плагина NAB при сборке нужна статическая библиотека `libusb`, поставляемая Homebrew.
+Она включается в приложение, поэтому на компьютере пользователя Homebrew не нужен.
+
 ```bash
-brew install qt qttools qttranslations cmake ninja libssh2
+brew install qt qttools qttranslations cmake ninja libssh2 libusb
 cmake -S . -B build -G Ninja -DCMAKE_PREFIX_PATH=/opt/homebrew
 cmake --build build
 open build/spotty.app
