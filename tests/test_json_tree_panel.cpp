@@ -3,6 +3,7 @@
  * \brief Тесты проводки панели разбора JSON: чтение потока, троттлинг, настройки.
  */
 #include "JsonRateDelegate.h"
+#include "JsonClock.h"
 #include "JsonStreamFramer.h"
 #include "JsonTreePanel.h"
 #include "JsonTreePlugin.h"
@@ -411,6 +412,8 @@ public:
                          &IPanelHost::terminalLinesAppended);
         QObject::connect(&buffer, &TerminalBuffer::lineFinalized, this,
                          &IPanelHost::terminalLineFinalized);
+        QObject::connect(&buffer, &TerminalBuffer::lineUpdated, this,
+                         &IPanelHost::terminalLineUpdated);
     }
 
     qint64 firstLineNumber() const override { return buffer.firstLineNumber(); }
@@ -470,6 +473,65 @@ TEST(JsonStreamFramer, FindsAdjacentDocumentsAcrossArbitraryBoundaries)
     const auto final = framer.feed(QStringLiteral("5}"), 2);
     ASSERT_EQ(final.size(), 1);
     EXPECT_EQ(final[0].object().value(QStringLiteral("last")).toInt(), 5);
+}
+
+TEST(JsonStreamFramer, RecoversWhenBoardStartsANewDocumentAfterTruncatedNumber)
+{
+    JsonStreamFramer framer;
+    EXPECT_TRUE(framer.feed(QStringLiteral(R"({"accel":[{"ax":10.025)"), 0).isEmpty());
+    const auto docs = framer.feed(QStringLiteral(
+        R"({"accel":[{"timeUs":10294001513,"ax":0.008973}],"vehicle":[{"speed":0}]} )"), 1);
+    ASSERT_EQ(docs.size(), 1);
+    EXPECT_TRUE(docs.first().object().contains(QStringLiteral("vehicle")));
+    EXPECT_EQ(framer.counters().abandoned, 1u);
+}
+
+TEST(JsonTreePanel, ParsesContinuousStreamWithoutWaitingForTerminalLineEnd)
+{
+    test::TempDir dir;
+    BufferPanelHost host(dir.path());
+    JsonTreePlugin plugin;
+    QWidget *panel = plugin.createPanel(QStringLiteral("jsontree"), &host, nullptr);
+    ASSERT_NE(panel, nullptr);
+    host.buffer.append(QByteArrayLiteral(R"({"accel":[{"ax":1}]})"), DataDirection::Rx, 1);
+    host.buffer.append(QByteArrayLiteral(R"({"accel":[{"ax":2}]})"), DataDirection::Rx, 2);
+    const auto *model = plugin.findChild<JsonTreeModel *>();
+    ASSERT_NE(model, nullptr);
+    EXPECT_EQ(model->documents(), 2);
+    settle();
+    auto *tree = panel->findChild<QTreeWidget *>();
+    ASSERT_NE(tree, nullptr);
+    const auto items = tree->findItems(QStringLiteral("ax"), Qt::MatchExactly | Qt::MatchRecursive);
+    ASSERT_EQ(items.size(), 1);
+    EXPECT_EQ(items.first()->text(1), QStringLiteral("2"));
+    delete panel;
+}
+
+TEST(JsonTreePanel, InterleavedOpenLinesKeepSourceAndClockIndependent)
+{
+    test::TempDir dir;
+    BufferPanelHost host(dir.path());
+    JsonTreePlugin plugin;
+    QWidget *panel = plugin.createPanel(QStringLiteral("jsontree"), &host, nullptr);
+    ASSERT_NE(panel, nullptr);
+    host.buffer.append(QByteArrayLiteral(R"({"accel":{"ax":)"), DataDirection::Rx,
+                       9'000'000'000, false, 0);
+    host.buffer.append(QByteArrayLiteral(R"({"vehicle":{"speed":2}})"), DataDirection::Rx,
+                       1, false, 1);
+    host.buffer.append(QByteArrayLiteral("1}}"), DataDirection::Rx, 0, false, 0);
+    const auto *model = plugin.findChild<JsonTreeModel *>();
+    ASSERT_NE(model, nullptr);
+    EXPECT_EQ(model->documents(), 2);
+    settle();
+    auto *tree = panel->findChild<QTreeWidget *>();
+    ASSERT_NE(tree, nullptr);
+    const auto items = tree->findItems(QStringLiteral("ax"), Qt::MatchExactly | Qt::MatchRecursive);
+    ASSERT_EQ(items.size(), 1);
+    const int node = items.first()->data(0, JsonRateDelegate::kNodeRole).toInt();
+    EXPECT_EQ(items.first()->text(1), QStringLiteral("1"));
+    EXPECT_LT(model->nsSinceChange(node, jsonMonotonicNow()), 2'000'000'000);
+    EXPECT_FALSE(model->isStale(node, jsonMonotonicNow()));
+    delete panel;
 }
 
 TEST(JsonStreamFramer, HandlesEscapesAndDoesNotCountFragmentsAsLines)

@@ -6,6 +6,7 @@ spotty_add_plugin(spotty-plugin-jsontree
     SOURCES
         JsonTreePlugin.cpp
         JsonTreePlugin.h
+        JsonClock.h
         JsonStreamFramer.h
         JsonTreePanel.cpp
         JsonTreePanel.h

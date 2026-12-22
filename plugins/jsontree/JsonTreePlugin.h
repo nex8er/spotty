@@ -7,7 +7,6 @@
 #include "JsonStreamFramer.h"
 #include <spotty/ui/IPanelPlugin.h>
 
-#include <QElapsedTimer>
 #include <QHash>
 #include <QObject>
 
@@ -59,12 +58,11 @@ private:
     /// \brief Перечитать настройки в модель и фреймеры.
     void applySettings();
 
-    /// \brief Разобрать завершённые строки общего терминала.
+    /// \brief Разобрать новые фрагменты строк общего терминала.
     void processTerminalLines();
 
     JsonTreeModel *m_model = nullptr;
     QHash<quint8, JsonStreamFramer> m_framers;
-    QElapsedTimer m_framingClock;
     int m_maxPendingLines = 200;
     int m_pendingTimeoutMs = 2000;
 
@@ -72,6 +70,7 @@ private:
 
     /// \brief Докуда разобран буфер терминала.
     qint64 m_nextLine = 0;
+    qsizetype m_lineOffset = 0;
 
     /// \brief Пауза разбора; ставится панелью.
     bool m_paused = false;

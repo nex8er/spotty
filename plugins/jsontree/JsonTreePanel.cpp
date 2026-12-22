@@ -5,6 +5,7 @@
 #include "JsonTreePanel.h"
 
 #include "JsonRateDelegate.h"
+#include "JsonClock.h"
 #include "JsonTreeView.h"
 
 #include <spotty/data/JsonFramer.h>
@@ -15,7 +16,6 @@
 #include <QActionGroup>
 #include <QApplication>
 #include <QClipboard>
-#include <QElapsedTimer>
 #include <QHBoxLayout>
 #include <QInputDialog>
 #include <QJsonDocument>
@@ -39,15 +39,7 @@ constexpr auto kKeyFlashMs = "flashMs";
 /// \brief Готовые длительности вспышки в меню правой кнопки, мс.
 constexpr int kFlashPresets[] = {100, 200, 400, 700, 1200};
 
-qint64 monotonicNow()
-{
-    static const QElapsedTimer timer = [] {
-        QElapsedTimer t;
-        t.start();
-        return t;
-    }();
-    return timer.nsecsElapsed();
-}
+qint64 monotonicNow() { return jsonMonotonicNow(); }
 
 } // namespace
 

@@ -5,11 +5,11 @@
 #include "JsonTreeView.h"
 
 #include "JsonRateDelegate.h"
+#include "JsonClock.h"
 
 #include <spotty/data/JsonTreeModel.h>
 #include <spotty/ui/IPanelHost.h>
 
-#include <QElapsedTimer>
 #include <QHeaderView>
 #include <QTimer>
 #include <QTreeWidget>
@@ -30,15 +30,7 @@ constexpr int kRateColumnWidth = 78;
  * Те же часы, по которым модель получает отметки строк: сравнивать отметку прихода с
  * системным временем нельзя — они из разных систем отсчёта.
  */
-qint64 monotonicNow()
-{
-    static const QElapsedTimer timer = [] {
-        QElapsedTimer t;
-        t.start();
-        return t;
-    }();
-    return timer.nsecsElapsed();
-}
+qint64 monotonicNow() { return jsonMonotonicNow(); }
 
 } // namespace
 

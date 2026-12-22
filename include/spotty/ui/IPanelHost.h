@@ -426,6 +426,9 @@ Q_SIGNALS:
      */
     void sendBarSaveRequested(const QString &text, spotty::DataCodec::Format format,
                               spotty::DataCodec::Termination termination);
+
+    /// \brief Незавершённая строка терминала получила новые данные.
+    void terminalLineUpdated(qint64 lineNumber);
 };
 
 } // namespace spotty

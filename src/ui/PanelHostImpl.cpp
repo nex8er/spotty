@@ -45,6 +45,8 @@ PanelHostImpl::PanelHostImpl(const AppContext &context, MainWindow *window, QStr
                 &IPanelHost::terminalLinesAppended);
         connect(session->buffer(), &TerminalBuffer::lineFinalized, this,
                 &IPanelHost::terminalLineFinalized);
+        connect(session->buffer(), &TerminalBuffer::lineUpdated, this,
+                &IPanelHost::terminalLineUpdated);
     }
 
     if (TerminalView *terminal = m_window ? m_window->terminalView() : nullptr) {
