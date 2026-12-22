@@ -131,12 +131,19 @@ target_include_directories(spotty PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 if(APPLE)
     # MACOSX_BUNDLE_ICON_FILE называет файл по имени, а не по пути; CMake находит его
     # среди источников цели благодаря MACOSX_PACKAGE_LOCATION и copy-параметрам ниже.
-    target_sources(spotty PRIVATE "${CMAKE_SOURCE_DIR}/resources/icons/spotty.icns")
-    set_source_files_properties(
-        "${CMAKE_SOURCE_DIR}/resources/icons/spotty.icns"
-        PROPERTIES MACOSX_PACKAGE_LOCATION "Resources"
-    )
-    set_target_properties(spotty PROPERTIES MACOSX_BUNDLE_ICON_FILE "spotty.icns")
+    # На Intel с macOS 15 система не добавляет плоскому значку рамку, которую показывает
+    # запущенное приложение. Для Intel-сборки используем тот же рамочный рисунок в .icns.
+    # CMAKE_OSX_ARCHITECTURES важнее архитектуры хоста: на Apple Silicon можно собирать x86_64.
+    set(spotty_macos_icon "spotty.icns")
+    if(CMAKE_OSX_ARCHITECTURES STREQUAL "x86_64"
+       OR (NOT CMAKE_OSX_ARCHITECTURES AND CMAKE_SYSTEM_PROCESSOR STREQUAL "x86_64"))
+        set(spotty_macos_icon "spotty-intel.icns")
+    endif()
+    set(spotty_macos_icon_path "${CMAKE_SOURCE_DIR}/resources/icons/${spotty_macos_icon}")
+    target_sources(spotty PRIVATE "${spotty_macos_icon_path}")
+    set_source_files_properties("${spotty_macos_icon_path}"
+        PROPERTIES MACOSX_PACKAGE_LOCATION "Resources")
+    set_target_properties(spotty PROPERTIES MACOSX_BUNDLE_ICON_FILE "${spotty_macos_icon}")
 endif()
 
 # Переводы. Исходный язык строк — английский, поэтому файла spotty_en.ts нет: без

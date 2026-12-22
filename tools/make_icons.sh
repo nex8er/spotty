@@ -10,7 +10,7 @@
 # Мастеров два (обычный и с лампой), и у каждого четыре формы — по одной на систему:
 #
 #   spotty-master.png        (плоский, macOS)    -> spotty.icns
-#   spotty-master-framed.png (хромовая рамка)    -> spotty-256.png        (значок запущенной программы на macOS)
+#   spotty-master-framed.png (хромовая рамка)    -> spotty-intel.icns, spotty-256.png
 #   spotty-master-win.png    (Windows 11)        -> spotty.ico, spotty-win-256.png
 #   spotty-master-linux.png  (GNOME/KDE, тень)   -> spotty-linux-256.png  (AppImage и значок окна)
 #   spotty-master-lamp*.png                      -> то же с префиксом spotty-lamp
@@ -27,6 +27,8 @@
 # Плоский мастер — полный квадрат на весь холст без рамки, тени и полей: с macOS 26 система сама
 # обрезает значок бандла по своему squircle и накладывает свою фаску, и чужая рамка, нарисованная
 # по другой кривой, оказывается срезана и ложится двойной. Поэтому `.icns` собирается из плоского.
+# На Intel macOS 15 и старше системной рамки нет, поэтому для Intel-сборки отдельно создаётся
+# spotty-intel.icns из рамочного мастера с теми же полями, что у spotty-256.png.
 # Док запущенной программы на macOS, Windows и Linux оболочку сами не рисуют, и каждой системе
 # нужна своя — в стиле её значков. Мастера оболочек делаются при смене дизайна, скрипт сборки
 # их не запускает: нужны numpy и Pillow.
@@ -96,6 +98,25 @@ build_icons() {
 
         iconutil -c icns "$iconset" -o "$ICONS_DIR/$name.icns"
         echo "wrote $ICONS_DIR/$name.icns"
+
+        if [[ "$name" == "spotty" ]]; then
+            # Как и у spotty-256.png, рамочный рисунок занимает 212/256 холста.
+            local intel_iconset="$tmp/spotty-intel.iconset" pixels art_size suffix
+            mkdir -p "$intel_iconset"
+            for size in 16 32 128 256 512; do
+                for suffix in "" "@2x"; do
+                    pixels=$size
+                    [[ "$suffix" == "@2x" ]] && pixels=$((size * 2))
+                    art_size=$(( (pixels * 212 + 128) / 256 ))
+                    resize_to "$framed" "$art_size" "$tmp/intel-art.png"
+                    magick "$tmp/intel-art.png" -background none -gravity center \
+                        -extent "${pixels}x${pixels}" -strip -define png:compression-level=9 \
+                        "$intel_iconset/icon_${size}x${size}${suffix}.png"
+                done
+            done
+            iconutil -c icns "$intel_iconset" -o "$ICONS_DIR/spotty-intel.icns"
+            echo "wrote $ICONS_DIR/spotty-intel.icns"
+        fi
     else
         echo "iconutil not found - skipping $name.icns (macOS only)"
     fi
