@@ -33,10 +33,13 @@
 #include <QListWidget>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QScrollArea>
 #include <QSet>
 #include <QSignalBlocker>
 #include <QSpinBox>
 #include <QStackedWidget>
+#include <QStyledItemDelegate>
+#include <QStyleOptionViewItem>
 #include <QToolButton>
 #include <QVBoxLayout>
 
@@ -48,6 +51,27 @@ namespace {
 
 /// \brief Размер квадратика цвета в палитре, px.
 constexpr int kSwatchSize = 24;
+
+/**
+ * \brief Учитывает вертикальные поля навигации и при расчёте строк, и при выделении.
+ *
+ * Размер, вычисленный списком до применения QSS, может остаться закэшированным без
+ * отступов. Выделение тогда рисуется выше строки и перекрывает соседние разделы.
+ */
+class SettingsCategoryDelegate final : public QStyledItemDelegate
+{
+public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+
+    QSize sizeHint(const QStyleOptionViewItem &option, const QModelIndex &index) const override
+    {
+        QSize size = QStyledItemDelegate::sizeHint(option, index);
+        const ThemeMetrics &metrics = ThemeManager::metrics();
+        const int contentHeight = qMax(option.fontMetrics.height(), metrics.controlHeight);
+        size.setHeight(qMax(size.height(), contentHeight + 2 * metrics.padV));
+        return size;
+    }
+};
 
 constexpr DataCodec::Format kFormats[] = {
     DataCodec::Format::Text,
@@ -158,6 +182,9 @@ SettingsDialog::SettingsDialog(const AppSettings &settings, const QStringList &a
     // в QSS): это навигация, а не редактируемые данные, и выглядеть она должна как
     // боковое меню, а не как таблица.
     m_categories->setObjectName(QStringLiteral("settingsCategories"));
+    m_categories->setItemDelegate(new SettingsCategoryDelegate(m_categories));
+    m_categories->setUniformItemSizes(true);
+    m_categories->setSpacing(1);
     m_categories->setMinimumWidth(220);
     m_categories->setMaximumWidth(240);
     // Названия разделов не переносятся, и самое длинное из них при переводе легко
@@ -537,7 +564,14 @@ void SettingsDialog::buildPluginPages(PanelPluginRegistry *panels, QStringList &
         if (schema.isEmpty())
             continue;
 
-        auto *page = new QWidget(this);
+        auto *scroll = new QScrollArea(this);
+        scroll->setObjectName(QStringLiteral("schemaScroll"));
+        scroll->setWidgetResizable(true);
+        scroll->setFrameShape(QFrame::NoFrame);
+        scroll->viewport()->setAutoFillBackground(false);
+
+        auto *page = new QWidget(scroll);
+        page->setAutoFillBackground(false);
         auto *layout = new QVBoxLayout(page);
 
         auto *form = new SchemaForm(schema, m_pluginValues.value(plugin->pluginId()), page);
@@ -545,7 +579,8 @@ void SettingsDialog::buildPluginPages(PanelPluginRegistry *panels, QStringList &
         layout->addStretch(1);
 
         m_pluginForms.insert(plugin->pluginId(), form);
-        m_pages->addWidget(page);
+        scroll->setWidget(page);
+        m_pages->addWidget(scroll);
         titles << plugin->displayName();
     }
 }

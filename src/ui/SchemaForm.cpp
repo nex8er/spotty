@@ -53,7 +53,8 @@ SchemaForm::SchemaForm(const SettingsSchema &schema, const QVariantMap &values, 
             auto *hint = new QLabel(field.hint, owner);
             hint->setObjectName(QStringLiteral("hintLabel"));
             hint->setWordWrap(true);
-            form->addRow(QString(), hint);
+            // Длинному описанию нужна вся ширина группы, а не только колонка редактора.
+            form->addRow(hint);
         }
     };
 
@@ -62,6 +63,7 @@ SchemaForm::SchemaForm(const SettingsSchema &schema, const QVariantMap &values, 
     for (const QString &group : schema.groups()) {
         auto *box = new QGroupBox(group.isEmpty() ? tr("General") : group, this);
         auto *form = new QFormLayout(box);
+        form->setRowWrapPolicy(QFormLayout::WrapLongRows);
         CollapsibleSection *advanced = nullptr;
 
         for (const SettingsField &field : schema.fieldsInGroup(group)) {

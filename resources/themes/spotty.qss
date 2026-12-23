@@ -705,7 +705,8 @@ QHeaderView::section:last {
 }
 
 #settingsCategories::item {
-    padding: 6px 10px;
+    /** \brief Вертикальные поля входят в высоту строки в SettingsCategoryDelegate. */
+    padding: 0 10px;
     border-radius: @radius;
 }
 
