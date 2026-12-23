@@ -492,7 +492,7 @@ TEST(JsonTreePanel, SettingsHintsWrapAcrossTheFormAndRemainReachable)
     EXPECT_GT(scroll.verticalScrollBar()->maximum(), 0);
     for (QWidget *widget : page->findChildren<QWidget *>()) {
         if (widget->minimumSizeHint().width() > 150)
-            qWarning() << widget->metaObject()->className() << widget->objectName() << widget->minimumSizeHint() << widget->size();
+            fprintf(stderr, "WIDGET %s min=%d size=%d text=%s\n", widget->metaObject()->className(), widget->minimumSizeHint().width(), widget->width(), qPrintable(widget->property("text").toString()));
     }
     EXPECT_EQ(scroll.horizontalScrollBar()->maximum(), 0);
     scroll.verticalScrollBar()->setValue(scroll.verticalScrollBar()->maximum());
