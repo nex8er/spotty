@@ -101,12 +101,13 @@ jobs:
             [[ "$WANT_PACKAGE" == true ]] && package=true
           fi
 
-          # Qt 6.8.1 и 6.9.3 на macOS 15 arm64 сообщают об успешном подключении к
-          # закрытому TCP-порту. С Qt 6.11.1 проверено: отказ обрабатывается корректно.
+          # На macOS некоторые версии Qt сообщают об успешном подключении к закрытому
+          # TCP-порту: в частности, 6.8.1 на arm64 и 6.12.0 на Intel. С 6.11.1 отказ
+          # проверен на обеих архитектурах, поэтому фиксируем её для обеих сборок.
           mac_arm='{"name":"macOS arm64","os":"macos-15","qt_arch":"clang_64","qt_version":"6.11.1"}'
           windows='{"name":"Windows x86-64","os":"windows-latest","qt_arch":"win64_msvc2022_64"}'
           linux='{"name":"Linux x86-64","os":"ubuntu-latest","qt_arch":"linux_gcc_64"}'
-          mac_intel='{"name":"macOS x86-64","os":"macos-15-intel","qt_arch":"clang_64"}'
+          mac_intel='{"name":"macOS x86-64","os":"macos-15-intel","qt_arch":"clang_64","qt_version":"6.11.1"}'
 
           if [[ "$full" == true ]]; then
             build="$linux,$mac_arm,$mac_intel,$windows"
