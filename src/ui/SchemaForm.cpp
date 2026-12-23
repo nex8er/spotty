@@ -37,7 +37,8 @@ SchemaForm::SchemaForm(const SettingsSchema &schema, const QVariantMap &values, 
         if (field.label.isEmpty() && field.type == SettingsField::Note) {
             form->addRow(editor); // пояснение на всю ширину
         } else if (field.type == SettingsField::Toggle) {
-            form->addRow(QString(), editor); // подпись на самом флажке, как в панели настроек интерфейса
+            // У флажка своя подпись; пустая колонка формы зря увеличивает минимальную ширину.
+            form->addRow(editor);
         } else if (field.suffix.isEmpty()) {
             form->addRow(field.label, editor);
         } else {
