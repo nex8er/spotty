@@ -1134,7 +1134,7 @@ TRANSLATIONS = {
     "Give up on unclosed JSON after": "Бросать незакрытый JSON через",
     "A lost closing brace would otherwise swallow everything that follows.":
         "Иначе потерянная закрывающая скобка проглотит весь последующий поток.",
-    "Flash a field when its value changes": "Подсвечивать поле при изменении значения",
+    "Flash changed fields": "Подсвечивать изменения",
 
     # --- Виртуальный источник JSON (jsongen) ---
     "JSON source": "Источник JSON",
