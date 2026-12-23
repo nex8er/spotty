@@ -7,6 +7,6 @@ indices = [i for i, line in enumerate(lines) if re.search(r"(\*\*\*(Failed|Timeo
 if not indices:
     indices = [max(0, len(lines) - 60)]
 for i in indices[:20]:
-    excerpt = "\n".join(lines[max(0, i - 2):i + 45])[:12000]
+    excerpt = "\n".join(lines[max(0, i - 60):i + 45])[:12000]
     excerpt = excerpt.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
     print("::error title=CTest diagnostics::" + excerpt)
