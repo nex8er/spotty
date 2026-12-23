@@ -254,3 +254,8 @@ spotty_add_coverage_target(spotty-tests)
 if(TARGET coverage)
     add_dependencies(coverage spotty-ui-tests)
 endif()
+
+# Список имён создаётся gtest_discover_tests при сборке, поэтому свойства отдельных
+# случаев задаются при чтении CTestTestfile, после включения списка обнаруженных тестов.
+set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES
+    "${CMAKE_CURRENT_SOURCE_DIR}/IsolateNetworkScans.cmake")
