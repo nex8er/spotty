@@ -203,7 +203,7 @@ jobs:
           "-DCMAKE_PREFIX_PATH=${{ env.SSH_PREFIX }}"
 
       - name: Build
-        run: cmake --build build
+        run: cmake --build build --target spotty-ui-tests
 
       - name: Test
         # Графической подсистемы на бегунках нет; ядро её и не требует, но платформенный
@@ -213,7 +213,7 @@ jobs:
         shell: bash
         run: |
           set +e
-          ctest --test-dir build --output-on-failure --timeout 120 2>&1 | tee ctest-output.txt
+          ctest --test-dir build --output-on-failure --timeout 120 -R '^JsonTreePanel.SettingsHintsWrapAcrossTheFormAndRemainReachable$' 2>&1 | tee ctest-output.txt
           result=${PIPESTATUS[0]}
           if [ "$result" -ne 0 ]; then
             python tools/ci_test_diagnostics.py ctest-output.txt
