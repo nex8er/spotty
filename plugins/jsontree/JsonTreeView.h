@@ -54,6 +54,9 @@ public:
     /// \brief Показывать ли вспышку при изменении значения.
     void setFlashEnabled(bool enabled);
 
+    /// \brief Выбрать единицу измерения и обновить заголовок колонки.
+    void setPeriodMs(bool enabled);
+
     /// \brief Сколько горит вспышка, мс.
     void setFlashDurationMs(int milliseconds);
     int flashDurationMs() const;
@@ -61,6 +64,9 @@ public:
     /// \brief Прятать ли замершие строки, не удаляя их.
     void setHideStale(bool hide);
     bool hideStale() const { return m_hideStale; }
+
+    /// \brief Применить новый порог отсутствия к уже показанным полям.
+    void refreshStaleState();
 
     /// \brief Раскрыть всё дерево.
     void expandTree();
@@ -99,6 +105,9 @@ private:
 
     /// \brief Завести таймер перерисовки, если он ещё не идёт.
     void schedulePaint();
+
+    /// \brief Обновить скрытие; вернуть true, если есть ещё не замершие поля.
+    bool updateStaleState(qint64 nowNs);
 
     /// \brief Занести в дерево появившиеся узлы и обновлённые значения.
     void syncStructure();

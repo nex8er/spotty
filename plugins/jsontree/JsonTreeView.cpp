@@ -22,7 +22,7 @@ namespace {
 enum Column { ColumnField = 0, ColumnValue, ColumnRate, ColumnCount };
 
 /// \brief Ширина колонки частоты: число плюс полоска рядом с ним.
-constexpr int kRateColumnWidth = 78;
+constexpr int kRateColumnWidth = 105;
 
 /**
  * \brief Текущее значение монотонных часов в наносекундах.
@@ -44,7 +44,7 @@ JsonTreeView::JsonTreeView(IPanelHost *panelHost, JsonTreeModel *model, QWidget 
 
     m_tree = new QTreeWidget(this);
     m_tree->setColumnCount(ColumnCount);
-    m_tree->setHeaderLabels({tr("Field"), tr("Value"), tr("Rate")});
+    m_tree->setHeaderLabels({tr("Field"), tr("Value"), tr("Rate (Hz)")});
     m_tree->setUniformRowHeights(true);
     m_tree->setSelectionMode(QAbstractItemView::SingleSelection);
     m_tree->setEditTriggers(QAbstractItemView::NoEditTriggers);
@@ -115,6 +115,13 @@ void JsonTreeView::setFlashEnabled(bool enabled)
     m_tree->viewport()->update();
 }
 
+void JsonTreeView::setPeriodMs(bool enabled)
+{
+    m_delegate->setPeriodMs(enabled);
+    m_tree->headerItem()->setText(ColumnRate, enabled ? tr("Period (ms)") : tr("Rate (Hz)"));
+    m_tree->viewport()->update();
+}
+
 void JsonTreeView::setFlashDurationMs(int milliseconds)
 {
     m_delegate->setFlashDurationMs(milliseconds);
@@ -131,6 +138,11 @@ void JsonTreeView::setHideStale(bool hide)
     if (m_hideStale == hide)
         return;
     m_hideStale = hide;
+    syncStructure();
+}
+
+void JsonTreeView::refreshStaleState()
+{
     syncStructure();
 }
 
@@ -205,10 +217,12 @@ QTreeWidgetItem *JsonTreeView::ensureItem(int node)
 void JsonTreeView::fillItem(QTreeWidgetItem *item, int node)
 {
     const JsonNode &n = m_model->node(node);
+    const QString value = !m_model->showArrayElements() && n.arraySize >= 0
+                              ? tr("%n element(s)", nullptr, n.arraySize) : n.value;
     item->setText(ColumnField, n.name);
-    item->setText(ColumnValue, n.value);
+    item->setText(ColumnValue, value);
     item->setToolTip(ColumnField, m_model->path(node));
-    item->setToolTip(ColumnValue, n.value);
+    item->setToolTip(ColumnValue, n.value.isEmpty() ? value : n.value);
 }
 
 void JsonTreeView::syncStructure()
@@ -232,17 +246,24 @@ void JsonTreeView::syncStructure()
             fillItem(*it, node);
     }
 
-    if (m_hideStale) {
-        for (auto it = m_items.cbegin(); it != m_items.cend(); ++it) {
-            if (m_model->isValidNode(it.key()))
-                it.value()->setHidden(m_model->isStale(it.key(), now));
-        }
-    } else {
-        for (auto it = m_items.cbegin(); it != m_items.cend(); ++it)
-            it.value()->setHidden(false);
-    }
+    updateStaleState(now);
 
     schedulePaint();
+}
+
+bool JsonTreeView::updateStaleState(qint64 nowNs)
+{
+    bool waitingForStale = false;
+    for (auto it = m_items.cbegin(); it != m_items.cend(); ++it) {
+        if (!m_model->isValidNode(it.key()))
+            continue;
+        const bool stale = m_model->isStale(it.key(), nowNs);
+        waitingForStale = waitingForStale || !stale;
+        const bool hidden = m_hideStale && stale;
+        if (it.value()->isHidden() != hidden)
+            it.value()->setHidden(hidden);
+    }
+    return waitingForStale;
 }
 
 void JsonTreeView::removeNodes(const QList<int> &nodes)
@@ -277,12 +298,13 @@ bool JsonTreeView::animationAlive(qint64 nowNs) const
 void JsonTreeView::paintTick()
 {
     const qint64 now = monotonicNow();
+    const bool waitingForStale = updateStaleState(now);
     m_delegate->setFrameTime(now);
     m_tree->viewport()->update();
 
     // Затухание обязано догореть даже после того, как поток встал: частота падает сама, и
     // без следующего кадра число замерло бы на экране, не соответствуя действительности.
-    if (!animationAlive(now))
+    if (!waitingForStale && !animationAlive(now))
         return;
 
     const bool idle = (now - m_lastDocumentNs) > qint64(kIdleAfterMs) * 1'000'000;

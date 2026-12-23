@@ -16,11 +16,13 @@ namespace {
 
 // Ключи настроек; должны совпадать со схемой в settingsSchema().
 constexpr auto kKeyArrayKey = "arrayKey";
+constexpr auto kKeyShowArrayElements = "showArrayElements";
 constexpr auto kKeyMaxNodes = "maxNodes";
 constexpr auto kKeyMaxDepth = "maxDepth";
 constexpr auto kKeyMaxChildren = "maxChildren";
 constexpr auto kKeyPendingLines = "maxPendingLines";
 constexpr auto kKeyPendingTimeout = "pendingTimeoutMs";
+constexpr auto kKeyStaleTimeout = "staleTimeoutMs";
 
 } // namespace
 
@@ -124,12 +126,15 @@ void JsonTreePlugin::applySettings()
         return;
 
     m_model->setIdentityKey(m_host->value(QLatin1String(kKeyArrayKey)).toString());
+    m_model->setShowArrayElements(m_host->value(QLatin1String(kKeyShowArrayElements), true).toBool());
     m_model->setMaxNodes(m_host->value(QLatin1String(kKeyMaxNodes),
                                        JsonTreeModel::kDefaultMaxNodes).toInt());
     m_model->setMaxDepth(m_host->value(QLatin1String(kKeyMaxDepth),
                                        JsonTreeModel::kDefaultMaxDepth).toInt());
     m_model->setMaxChildren(m_host->value(QLatin1String(kKeyMaxChildren),
                                           JsonTreeModel::kDefaultMaxChildren).toInt());
+    m_model->setStaleTimeoutMs(m_host->value(QLatin1String(kKeyStaleTimeout),
+                                            JsonTreeModel::kDefaultStaleTimeoutMs).toInt());
 
     m_maxPendingLines = m_host->value(QLatin1String(kKeyPendingLines), 200).toInt();
     m_pendingTimeoutMs = m_host->value(QLatin1String(kKeyPendingTimeout), 2000).toInt();
@@ -144,14 +149,25 @@ SettingsSchema JsonTreePlugin::settingsSchema() const
     SettingsSchema schema;
 
     schema.add(SettingsField{
+        .key = QStringLiteral("showArrayElements"),
+        .label = tr("Show array elements"),
+        .group = tr("Data"),
+        .type = SettingsField::Toggle,
+        .defaultValue = true,
+        .hint = tr("When disabled, object arrays are combined into one branch showing the "
+                   "last values. Changing this setting clears the tree."),
+    });
+
+    schema.add(SettingsField{
         .key = QStringLiteral("arrayKey"),
         .label = tr("Array identity field"),
         .group = tr("Data"),
         .type = SettingsField::Text,
         .defaultValue = QString(),
         .hint = tr("Objects inside an array are told apart by this field, for example id. "
-                   "Leave it empty to collapse the array into a single branch showing the "
-                   "last element's values."),
+                   "If the key is empty or missing from an element, its position is used; "
+                   "reordering the array changes which object belongs to each position. "
+                   "This applies when array elements are shown."),
     });
 
     schema.add(SettingsField{
@@ -188,6 +204,19 @@ SettingsSchema JsonTreePlugin::settingsSchema() const
     });
 
     schema.add(SettingsField{
+        .key = QStringLiteral("staleTimeoutMs"),
+        .label = tr("Mark field absent after"),
+        .group = tr("Data"),
+        .type = SettingsField::Integer,
+        .defaultValue = JsonTreeModel::kDefaultStaleTimeoutMs,
+        .minimum = 100,
+        .maximum = 86400000,
+        .suffix = tr("ms"),
+        .hint = tr("Fields are dimmed after this time without updates. The hide and remove "
+                   "buttons use the same limit."),
+    });
+
+    schema.add(SettingsField{
         .key = QStringLiteral("maxPendingLines"),
         .label = tr("Multi-line JSON limit"),
         .group = tr("Framing"),
@@ -209,6 +238,18 @@ SettingsSchema JsonTreePlugin::settingsSchema() const
         .maximum = 60000,
         .suffix = tr("ms"),
         .hint = tr("A lost closing brace would otherwise swallow everything that follows."),
+    });
+
+    schema.add(SettingsField{
+        .key = QStringLiteral("rateUnit"),
+        .label = tr("Field update unit"),
+        .group = tr("View"),
+        .type = SettingsField::Choice,
+        .defaultValue = QStringLiteral("hz"),
+        .options = {
+            {tr("Hertz (Hz)"), QStringLiteral("hz")},
+            {tr("Milliseconds (ms)"), QStringLiteral("ms")},
+        },
     });
 
     schema.add(SettingsField{

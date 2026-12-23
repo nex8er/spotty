@@ -26,6 +26,21 @@ TS_FILE = Path(__file__).resolve().parent.parent / "resources" / "i18n" / "spott
 
 #: Переводы по исходной строке. Ключи — ровно то, что стоит в tr() в коде.
 TRANSLATIONS = {
+    "Show array elements": "Показывать элементы массивов",
+    "When disabled, object arrays are combined into one branch showing the last values. "
+    "Changing this setting clears the tree.":
+        "Если выключено, объекты массива объединяются в одну ветку с последними значениями "
+        "полей. Изменение этой настройки очищает дерево.",
+    "Mark field absent after": "Считать поле отсутствующим через",
+    "Fields are dimmed after this time without updates. The hide and remove buttons use "
+    "the same limit.":
+        "Если поле не обновляется это время, оно приглушается. Кнопки скрытия и удаления "
+        "используют тот же срок.",
+    "Field update unit": "Единица периодичности полей",
+    "Hertz (Hz)": "Герцы (Гц)",
+    "Milliseconds (ms)": "Миллисекунды (мс)",
+    "Rate (Hz)": "Частота (Гц)",
+    "Period (ms)": "Период (мс)",
     "Scan": "Скан",
     "Scan duration": "Время сканирования",
     "Scan network once": "Однократно сканировать сеть",
@@ -1092,16 +1107,18 @@ TRANSLATIONS = {
     "Abandoned: %4\nPaths rejected by limits: %5":
         "Документов: %1\nПропущено текстовых строк: %2\nБитых: %3\n"
         "Брошено накоплений: %4\nОтвергнуто пределами: %5",
-    "Node limit reached (%1). New fields are ignored. If the stream contains arrays, set "
-    "the array identity field in settings — otherwise every element makes its own branch.":
-        "Достигнут предел полей (%1). Новые поля не добавляются. Если в потоке есть "
-        "массивы, задайте в настройках ключ идентификации — иначе каждый элемент заводит "
-        "свою ветку.",
+    "Node limit reached (%1). New fields are ignored. Increase the field limit in settings "
+    "or remove fields that stopped arriving.":
+        "Достигнут предел полей (%1). Новые поля не добавляются. Увеличьте предел в "
+        "настройках или удалите поля, которые перестали приходить.",
     "Array identity field": "Ключ идентификации массива",
-    "Objects inside an array are told apart by this field, for example id. Leave it empty "
-    "to collapse the array into a single branch showing the last element's values.":
-        "По этому полю различаются объекты внутри массива — например, id. Пустое значение "
-        "схлопывает массив в одну ветку со значениями последнего элемента.",
+    "Objects inside an array are told apart by this field, for example id. If the key is "
+    "empty or missing from an element, its position is used; reordering the array changes "
+    "which object belongs to each position. This applies when array elements are shown.":
+        "По этому полю различаются объекты внутри массива — например, id. Если ключ пуст "
+        "или отсутствует в элементе, используется позиция; при изменении порядка позиции "
+        "могут соответствовать другим объектам. Это действует, когда элементы массивов "
+        "показываются отдельно.",
     "Field limit": "Предел числа полей",
     "Once reached, new fields are ignored and the ones already there keep updating. A "
     "stream that uses random ids will hit this quickly.":
@@ -1442,6 +1459,7 @@ TRANSLATIONS = {
 #: Переводы форм множественного числа: source -> (одна, несколько, много).
 #: Русский требует трёх форм, и Qt ожидает их именно в этом порядке.
 PLURALS = {
+    "%n element(s)": ("%n элемент", "%n элемента", "%n элементов"),
     "%n s ago": ("%n секунду назад", "%n секунды назад", "%n секунд назад"),
     "%n min ago": ("%n минуту назад", "%n минуты назад", "%n минут назад"),
     "%n h ago": ("%n час назад", "%n часа назад", "%n часов назад"),

@@ -8,6 +8,7 @@
 #include "JsonTreePanel.h"
 #include "JsonTreePlugin.h"
 #include "JsonTreeView.h"
+#include "SchemaForm.h"
 
 #include "support/FakePanelHost.h"
 #include "support/TestSupport.h"
@@ -17,9 +18,20 @@
 
 #include <gtest/gtest.h>
 
+#include <utility>
+
 #include <QApplication>
+#include <QDir>
+#include <QFile>
+#include <QFormLayout>
+#include <QLabel>
+#include <QScrollArea>
+#include <QScrollBar>
+#include <QScopeGuard>
 #include <QToolButton>
 #include <QTreeWidget>
+#include <QTranslator>
+#include <QVBoxLayout>
 
 using namespace spotty;
 
@@ -168,9 +180,11 @@ TEST(JsonTreePanel, ArrayIdentityKeyFromSettingsRebuildsTheTree)
         incoming(QStringLiteral(R"({"s":[{"id":1,"v":10},{"id":2,"v":20}]})")));
     settle();
 
-    // Без ключа массив схлопнут: одна ветка «s» с полями последнего элемента.
+    // Без ключа элементы различаются по позициям в массиве.
     ASSERT_EQ(fixture.tree()->topLevelItemCount(), 1);
     EXPECT_EQ(fixture.tree()->topLevelItem(0)->childCount(), 2);
+    EXPECT_EQ(fixture.tree()->topLevelItem(0)->child(0)->text(0), QStringLiteral("[0]"));
+    EXPECT_EQ(fixture.tree()->topLevelItem(0)->child(1)->text(0), QStringLiteral("[1]"));
 
     fixture.host.settings.insert(QStringLiteral("arrayKey"), QStringLiteral("id"));
     Q_EMIT fixture.host.settingsReset();
@@ -184,6 +198,87 @@ TEST(JsonTreePanel, ArrayIdentityKeyFromSettingsRebuildsTheTree)
     EXPECT_EQ(fixture.tree()->topLevelItem(0)->childCount(), 2);
     EXPECT_EQ(fixture.tree()->topLevelItem(0)->child(0)->text(0), QStringLiteral("1"));
     EXPECT_EQ(fixture.tree()->topLevelItem(0)->child(0)->childCount(), 2);
+}
+
+TEST(JsonTreePanel, ShowsEveryAccessPointInNestedWifiList)
+{
+    Fixture fixture;
+    fixture.host.appendTerminalLine(incoming(QStringLiteral(
+        R"({"wifi":[{"wifiList":[{"bssid":"aa:01","rssi":-62},)"
+        R"({"bssid":"bb:02","rssi":-83},{"bssid":"cc:03","rssi":-86}]}]})")));
+    settle();
+    const auto lists = fixture.tree()->findItems(QStringLiteral("wifiList"),
+                                                Qt::MatchExactly | Qt::MatchRecursive);
+    ASSERT_EQ(lists.size(), 1);
+    ASSERT_EQ(lists.first()->childCount(), 3);
+    EXPECT_EQ(lists.first()->child(0)->text(0), QStringLiteral("[0]"));
+    EXPECT_EQ(lists.first()->child(1)->text(0), QStringLiteral("[1]"));
+    EXPECT_EQ(lists.first()->child(2)->text(0), QStringLiteral("[2]"));
+}
+
+TEST(JsonTreePanel, ArrayDisplaySettingSwitchesBetweenElementsAndMergedFields)
+{
+    Fixture fixture;
+    const QString document = QStringLiteral(R"({"wifiList":[{"bssid":"aa"},{"bssid":"bb"}]})");
+    fixture.host.appendTerminalLine(incoming(document));
+    settle();
+    const auto list = [&] {
+        return fixture.tree()->findItems(QStringLiteral("wifiList"), Qt::MatchExactly);
+    };
+    ASSERT_EQ(list().size(), 1);
+    EXPECT_EQ(list().first()->childCount(), 2);
+    EXPECT_TRUE(list().first()->text(1).isEmpty());
+
+    fixture.host.settings.insert(QStringLiteral("showArrayElements"), false);
+    Q_EMIT fixture.host.settingsReset();
+    fixture.host.appendTerminalLine(incoming(document));
+    settle();
+    ASSERT_EQ(list().size(), 1);
+    EXPECT_EQ(list().first()->text(1), QStringLiteral("2 element(s)"));
+    ASSERT_EQ(list().first()->childCount(), 1);
+    EXPECT_EQ(list().first()->child(0)->text(0), QStringLiteral("bssid"));
+    EXPECT_EQ(list().first()->child(0)->text(1), QStringLiteral("bb"));
+
+    fixture.host.settings.insert(QStringLiteral("showArrayElements"), true);
+    Q_EMIT fixture.host.settingsReset();
+    fixture.host.appendTerminalLine(incoming(document));
+    settle();
+    ASSERT_EQ(list().size(), 1);
+    EXPECT_EQ(list().first()->childCount(), 2);
+    EXPECT_TRUE(list().first()->text(1).isEmpty());
+}
+
+TEST(JsonTreePanel, HiddenArraysShowTheirCurrentSizesWithoutRebuildingTheTree)
+{
+    Fixture fixture;
+    fixture.host.settings.insert(QStringLiteral("showArrayElements"), false);
+    Q_EMIT fixture.host.settingsReset();
+    fixture.host.appendTerminalLine(incoming(QStringLiteral(
+        R"({"wifiList":[{"rssi":-62},{"rssi":-62}],"empty":[],"scalar":[1,2,3],)"
+        R"("mixed":[{"v":1},2]})")));
+    settle();
+    const auto item = [&](const QString &name) {
+        return fixture.tree()->findItems(name, Qt::MatchExactly).value(0);
+    };
+    QTreeWidgetItem *array = item(QStringLiteral("wifiList"));
+    ASSERT_NE(array, nullptr);
+    EXPECT_EQ(array->text(1), QStringLiteral("2 element(s)"));
+    for (const auto &[name, text] : {std::pair{"empty", "0 element(s)"},
+                                    {"scalar", "3 element(s)"}, {"mixed", "2 element(s)"}}) {
+        QTreeWidgetItem *node = item(QLatin1String(name));
+        ASSERT_NE(node, nullptr);
+        EXPECT_EQ(node->text(1), QLatin1String(text));
+    }
+
+    fixture.host.appendTerminalLine(incoming(QStringLiteral(R"({"wifiList":[{"rssi":-62}]})")));
+    settle();
+    EXPECT_EQ(item(QStringLiteral("wifiList")), array);
+    EXPECT_EQ(array->text(1), QStringLiteral("1 element(s)"));
+
+    fixture.host.appendTerminalLine(incoming(QStringLiteral(R"({"wifiList":[]})")));
+    settle();
+    EXPECT_EQ(item(QStringLiteral("wifiList")), array);
+    EXPECT_EQ(array->text(1), QStringLiteral("0 element(s)"));
 }
 
 TEST(JsonTreePanel, EveryColumnCarriesTheNodeIndex)
@@ -204,10 +299,9 @@ TEST(JsonTreePanel, EveryColumnCarriesTheNodeIndex)
     }
 }
 
-TEST(JsonTreePanel, RateBecomesVisibleAfterSecondDocument)
+TEST(JsonTreePanel, ValuesKeepUpdatingWhileRateWindowFills)
 {
-    // Частота появляется со второго документа: до него интервала не существует. Проверяем
-    // именно то, что видно в колонке, — текст, который нарисует делегат.
+    // Значения не должны ждать накопления окна для расчёта частоты.
     Fixture fixture;
     fixture.host.appendTerminalLine(incoming(QStringLiteral(R"({"temp":1})"), 0));
     settle(200);
@@ -286,9 +380,15 @@ TEST(JsonTreePanel, SchemaCarriesTheDocumentedKeys)
     const SettingsField *arrayKey = schema.field(QStringLiteral("arrayKey"));
     const SettingsField *maxNodes = schema.field(QStringLiteral("maxNodes"));
     const SettingsField *timeout = schema.field(QStringLiteral("pendingTimeoutMs"));
+    const SettingsField *rateUnit = schema.field(QStringLiteral("rateUnit"));
+    const SettingsField *staleTimeout = schema.field(QStringLiteral("staleTimeoutMs"));
+    const SettingsField *showArrayElements = schema.field(QStringLiteral("showArrayElements"));
     ASSERT_NE(arrayKey, nullptr);
     ASSERT_NE(maxNodes, nullptr);
     ASSERT_NE(timeout, nullptr);
+    ASSERT_NE(rateUnit, nullptr);
+    ASSERT_NE(staleTimeout, nullptr);
+    ASSERT_NE(showArrayElements, nullptr);
 
     // Ключ идентификации — текст, а не список: автоопределения нет намеренно, а список с
     // пустым умолчанием был бы неотличим от «ничего нет».
@@ -297,6 +397,106 @@ TEST(JsonTreePanel, SchemaCarriesTheDocumentedKeys)
     EXPECT_EQ(maxNodes->type, SettingsField::Integer);
     EXPECT_EQ(maxNodes->defaultValue.toInt(), JsonTreeModel::kDefaultMaxNodes);
     EXPECT_EQ(timeout->defaultValue.toInt(), 2000);
+    EXPECT_EQ(rateUnit->type, SettingsField::Choice);
+    EXPECT_EQ(rateUnit->defaultValue.toString(), QStringLiteral("hz"));
+    ASSERT_EQ(rateUnit->options.size(), 2);
+    EXPECT_EQ(rateUnit->options.at(1).value.toString(), QStringLiteral("ms"));
+    EXPECT_EQ(staleTimeout->type, SettingsField::Integer);
+    EXPECT_EQ(staleTimeout->defaultValue.toInt(), JsonTreeModel::kDefaultStaleTimeoutMs);
+    EXPECT_EQ(showArrayElements->type, SettingsField::Toggle);
+    EXPECT_TRUE(showArrayElements->defaultValue.toBool());
+}
+
+TEST(JsonTreePanel, StaleTimeoutHidesWithoutNewDataAndSettingsRestoreVisibility)
+{
+    Fixture fixture;
+    fixture.host.settings.insert(QStringLiteral("staleTimeoutMs"), 100);
+    Q_EMIT fixture.host.settingsReset();
+    fixture.host.appendTerminalLine(incoming(QStringLiteral(R"({"temperature":20})")));
+    auto *hide = fixture.panel->findChildren<QToolButton *>().value(2);
+    ASSERT_NE(hide, nullptr);
+    hide->setChecked(true);
+    settle(500);
+    QTreeWidgetItem *item = fixture.tree()->topLevelItem(0);
+    ASSERT_NE(item, nullptr);
+    EXPECT_TRUE(item->isHidden());
+
+    fixture.host.settings.insert(QStringLiteral("staleTimeoutMs"), 5000);
+    Q_EMIT fixture.host.settingsReset();
+    EXPECT_FALSE(item->isHidden());
+}
+
+TEST(JsonTreePanel, SettingsHintsWrapAcrossTheFormAndRemainReachable)
+{
+    QTranslator translator;
+    const QPalette originalPalette = qApp->palette();
+    const auto restorePalette = qScopeGuard([&] { qApp->setPalette(originalPalette); });
+    const QString translationPath = qEnvironmentVariable("SPOTTY_TEST_QM");
+    if (!translationPath.isEmpty() && translator.load(translationPath))
+        qApp->installTranslator(&translator);
+    JsonTreePlugin plugin;
+    QScrollArea scroll;
+    scroll.setObjectName(QStringLiteral("schemaScroll"));
+    scroll.setFrameShape(QFrame::NoFrame);
+    QFile sheet(qEnvironmentVariable("SPOTTY_TEST_QSS"));
+    if (!sheet.fileName().isEmpty() && sheet.open(QIODevice::ReadOnly)) {
+        scroll.setStyleSheet(QString::fromUtf8(sheet.readAll()));
+        QFont font = scroll.font();
+        font.setPointSize(13);
+        scroll.setFont(font);
+        QFile paletteFile(sheet.fileName() + QStringLiteral(".pal"));
+        if (paletteFile.open(QIODevice::ReadOnly)) {
+            const auto colors = QString::fromUtf8(paletteFile.readAll()).split(u' ', Qt::SkipEmptyParts);
+            if (colors.size() >= 6) {
+                QPalette palette = scroll.palette();
+                palette.setColor(QPalette::Window, QColor(colors[0]));
+                palette.setColor(QPalette::WindowText, QColor(colors[1]));
+                palette.setColor(QPalette::Base, QColor(colors[2]));
+                palette.setColor(QPalette::Text, QColor(colors[1]));
+                palette.setColor(QPalette::Button, QColor(colors[3]));
+                palette.setColor(QPalette::ButtonText, QColor(colors[1]));
+                palette.setColor(QPalette::Highlight, QColor(colors[4]));
+                qApp->setPalette(palette);
+                scroll.setPalette(palette);
+            }
+        }
+    }
+    scroll.setWidgetResizable(true);
+    scroll.viewport()->setAutoFillBackground(false);
+    auto *page = new QWidget(&scroll);
+    page->setAutoFillBackground(false);
+    auto *layout = new QVBoxLayout(page);
+    auto *form = new SchemaForm(plugin.settingsSchema(), {}, page);
+    layout->addWidget(form);
+    layout->addStretch(1);
+    scroll.setWidget(page);
+    scroll.resize(460, 300);
+    scroll.show();
+    QCoreApplication::processEvents();
+    const QString snapshotDir = qEnvironmentVariable("SPOTTY_TEST_SNAPSHOT_DIR");
+    if (!snapshotDir.isEmpty())
+        scroll.grab().save(QDir(snapshotDir).filePath(QStringLiteral("json-settings.png")));
+
+    const auto hints = form->findChildren<QLabel *>(QStringLiteral("hintLabel"));
+    ASSERT_FALSE(hints.isEmpty());
+    for (QLabel *hint : hints) {
+        auto *layout = qobject_cast<QFormLayout *>(hint->parentWidget()->layout());
+        ASSERT_NE(layout, nullptr);
+        int row = -1;
+        QFormLayout::ItemRole role = QFormLayout::LabelRole;
+        layout->getWidgetPosition(hint, &row, &role);
+        EXPECT_GE(row, 0);
+        EXPECT_EQ(role, QFormLayout::SpanningRole);
+        EXPECT_GE(hint->height(), hint->heightForWidth(hint->width())) << qPrintable(hint->text());
+    }
+    EXPECT_GT(scroll.verticalScrollBar()->maximum(), 0);
+    EXPECT_EQ(scroll.horizontalScrollBar()->maximum(), 0);
+    scroll.verticalScrollBar()->setValue(scroll.verticalScrollBar()->maximum());
+    QCoreApplication::processEvents();
+    EXPECT_EQ(scroll.verticalScrollBar()->value(), scroll.verticalScrollBar()->maximum());
+    if (!snapshotDir.isEmpty())
+        scroll.grab().save(QDir(snapshotDir).filePath(QStringLiteral("json-settings-bottom.png")));
+    qApp->removeTranslator(&translator);
 }
 
 TEST(JsonTreePanel, PluginDeclaresOneRailPanel)
@@ -316,6 +516,30 @@ TEST(JsonRateDelegateTest, FormatsRateForReading)
     EXPECT_EQ(formatRate(12.4), QStringLiteral("12"));
     EXPECT_EQ(formatRate(1.37), QStringLiteral("1.4"));
     EXPECT_EQ(formatRate(0.03), QStringLiteral("0.0"));
+    EXPECT_EQ(formatRate(0.0, true), QStringLiteral("—"));
+    EXPECT_EQ(formatRate(2.0, true), QStringLiteral("500"));
+    EXPECT_EQ(formatRate(100.0, true), QStringLiteral("10.0"));
+    EXPECT_EQ(formatRate(1000.0, true), QStringLiteral("1.00"));
+    EXPECT_EQ(formatRate(1000000.0, true), QStringLiteral("0.001"));
+}
+
+TEST(JsonTreePanel, RateUnitSettingUpdatesDelegateAndHeader)
+{
+    Fixture fixture;
+    auto *delegate = fixture.panel->findChild<JsonRateDelegate *>();
+    ASSERT_NE(delegate, nullptr);
+    EXPECT_FALSE(delegate->periodMs());
+    EXPECT_EQ(fixture.tree()->headerItem()->text(2), QStringLiteral("Rate (Hz)"));
+
+    fixture.host.settings.insert(QStringLiteral("rateUnit"), QStringLiteral("ms"));
+    Q_EMIT fixture.host.settingsReset();
+    EXPECT_TRUE(delegate->periodMs());
+    EXPECT_EQ(fixture.tree()->headerItem()->text(2), QStringLiteral("Period (ms)"));
+
+    fixture.host.settings.insert(QStringLiteral("rateUnit"), QStringLiteral("hz"));
+    Q_EMIT fixture.host.settingsReset();
+    EXPECT_FALSE(delegate->periodMs());
+    EXPECT_EQ(fixture.tree()->headerItem()->text(2), QStringLiteral("Rate (Hz)"));
 }
 
 TEST(JsonRateDelegateTest, StripsTextSoItCanDrawItItself)

@@ -8,6 +8,8 @@
 
 #include <QJsonDocument>
 
+#include <utility>
+
 using namespace spotty;
 
 namespace {
@@ -108,19 +110,145 @@ TEST(JsonTreeModel, EmptyContainersAreShownNotSkipped)
     EXPECT_EQ(valueAt(model, QStringLiteral("a")), QStringLiteral("[]"));
 }
 
-TEST(JsonTreeModel, ArrayOfObjectsCollapsesWithoutIdentityKey)
+TEST(JsonTreeModel, ArrayOfObjectsUsesSeparatePositionsWithoutIdentityKey)
 {
     JsonTreeModel model;
     ASSERT_TRUE(model.feed(json(R"({"s":[{"id":1,"v":10},{"id":2,"v":20}]})"), 0));
 
-    // Одна ветка, значения — из последнего элемента.
-    EXPECT_EQ(valueAt(model, QStringLiteral("s.id")), QStringLiteral("2"));
-    EXPECT_EQ(valueAt(model, QStringLiteral("s.v")), QStringLiteral("20"));
+    EXPECT_EQ(valueAt(model, QStringLiteral("s.[0].v")), QStringLiteral("10"));
+    EXPECT_EQ(valueAt(model, QStringLiteral("s.[1].v")), QStringLiteral("20"));
 
     // И, главное, частота считается один раз на документ, а не по разу на элемент.
-    const int node = findPath(model, QStringLiteral("s.v"));
+    const int node = findPath(model, QStringLiteral("s.[1].v"));
     ASSERT_GE(node, 0);
     EXPECT_EQ(model.node(node).updates, 1u);
+}
+
+TEST(JsonTreeModel, WifiListShowsEachAccessPointAndUpdatesEachPosition)
+{
+    JsonTreeModel model;
+    model.feed(json(R"({"wifi":[{"timeUs":123,"wifiList":[)"
+                    R"({"bssid":"aa:01","rssi":-62},{"bssid":"bb:02","rssi":-83},)"
+                    R"({"bssid":"cc:03","rssi":-86}]}]})"), 0);
+    EXPECT_EQ(valueAt(model, QStringLiteral("wifi.[0].wifiList.[0].bssid")),
+              QStringLiteral("aa:01"));
+    EXPECT_EQ(valueAt(model, QStringLiteral("wifi.[0].wifiList.[1].rssi")),
+              QStringLiteral("-83"));
+    EXPECT_EQ(valueAt(model, QStringLiteral("wifi.[0].wifiList.[2].bssid")),
+              QStringLiteral("cc:03"));
+
+    model.feed(json(R"({"wifi":[{"wifiList":[)"
+                    R"({"bssid":"aa:01","rssi":-60},{"bssid":"bb:02","rssi":-80},)"
+                    R"({"bssid":"cc:03","rssi":-84}]}]})"), ms(100));
+    const int node = findPath(model, QStringLiteral("wifi.[0].wifiList.[1].rssi"));
+    ASSERT_GE(node, 0);
+    EXPECT_EQ(model.node(node).value, QStringLiteral("-80"));
+    EXPECT_EQ(model.node(node).updates, 2u);
+}
+
+TEST(JsonTreeModel, HidingArrayElementsMergesObjectFieldsAndKeepsLastValues)
+{
+    JsonTreeModel model;
+    EXPECT_TRUE(model.showArrayElements());
+    model.setIdentityKey(QStringLiteral("bssid"));
+    model.setShowArrayElements(false);
+    model.feed(json(R"({"wifi":[{"wifiList":[{"bssid":"aa:01","rssi":-62},)"
+                    R"({"bssid":"bb:02","rssi":-83}]}]})"), ms(0));
+
+    EXPECT_EQ(valueAt(model, QStringLiteral("wifi.wifiList.bssid")), QStringLiteral("bb:02"));
+    EXPECT_EQ(valueAt(model, QStringLiteral("wifi.wifiList.rssi")), QStringLiteral("-83"));
+    EXPECT_EQ(findPath(model, QStringLiteral("wifi.[0]")), -1);
+    const int node = findPath(model, QStringLiteral("wifi.wifiList.rssi"));
+    ASSERT_GE(node, 0);
+    EXPECT_EQ(model.node(node).updates, 1u);
+}
+
+TEST(JsonTreeModel, HidingArrayElementsCompactsMixedAndRootArrays)
+{
+    JsonTreeModel model;
+    model.setShowArrayElements(false);
+    model.feed(json(R"({"mixed":[{"v":1},2]})"), ms(0));
+    EXPECT_EQ(valueAt(model, QStringLiteral("mixed")), QStringLiteral(R"([{"v":1},2])"));
+    EXPECT_EQ(findPath(model, QStringLiteral("mixed.[0]")), -1);
+
+    model.clear();
+    model.feed(json(R"([{"v":1},{"v":2}])"), ms(100));
+    EXPECT_EQ(valueAt(model, QStringLiteral("v")), QStringLiteral("2"));
+    EXPECT_EQ(findPath(model, QStringLiteral("[0]")), -1);
+
+    model.clear();
+    model.feed(json(R"([1,2,3])"), ms(200));
+    EXPECT_EQ(valueAt(model, QStringLiteral("[]")), QStringLiteral("[1,2,3]"));
+}
+
+TEST(JsonTreeModel, ArraySizeTracksTheLatestDocumentRatherThanRetainedChildren)
+{
+    JsonTreeModel model;
+    model.setShowArrayElements(false);
+    model.setMaxChildren(1);
+    model.feed(json(R"({"items":[{"v":7},{"v":7},{"v":7}]})"), ms(0));
+    const int array = findPath(model, QStringLiteral("items"));
+    ASSERT_GE(array, 0);
+    EXPECT_EQ(model.node(array).arraySize, 3);
+    EXPECT_EQ(model.node(array).children.size(), 1);
+    model.takeDirty();
+
+    model.feed(json(R"({"items":[{"v":7}]})"), ms(100));
+    EXPECT_EQ(model.node(array).arraySize, 1);
+    EXPECT_EQ(model.node(array).lastChangeNs, ms(100));
+    EXPECT_TRUE(model.takeDirty().contains(array));
+    EXPECT_EQ(valueAt(model, QStringLiteral("items.v")), QStringLiteral("7"));
+
+    model.feed(json(R"({"items":[]})"), ms(200));
+    EXPECT_EQ(model.node(array).arraySize, 0);
+    EXPECT_EQ(model.node(array).children.size(), 1);
+}
+
+TEST(JsonTreeModel, ArraySizeCoversCompactArraysAndResetsForOtherValues)
+{
+    JsonTreeModel model;
+    model.setShowArrayElements(false);
+    model.feed(json(R"({"empty":[],"scalar":[1,2,3],"mixed":[{"v":1},2]})"), ms(0));
+    for (const auto &[name, count] : {std::pair{"empty", 0}, {"scalar", 3}, {"mixed", 2}}) {
+        const int node = findPath(model, QLatin1String(name));
+        ASSERT_GE(node, 0);
+        EXPECT_EQ(model.node(node).arraySize, count);
+    }
+    const int scalar = findPath(model, QStringLiteral("scalar"));
+    model.feed(json(R"({"scalar":42})"), ms(100));
+    EXPECT_EQ(model.node(scalar).arraySize, -1);
+    EXPECT_EQ(model.node(scalar).value, QStringLiteral("42"));
+
+    model.feed(json(R"({"scalar":[1,2]})"), ms(200));
+    model.feed(json(R"({"scalar":{"active":true}})"), ms(300));
+    EXPECT_EQ(model.node(scalar).arraySize, -1);
+    EXPECT_TRUE(model.node(scalar).value.isEmpty());
+
+    model.clear();
+    model.setMaxDepth(1);
+    model.feed(json(R"({"items":[{"v":1},{"v":2}]})"), ms(400));
+    const int array = findPath(model, QStringLiteral("items"));
+    ASSERT_GE(array, 0);
+    EXPECT_EQ(model.node(array).arraySize, 2);
+    EXPECT_TRUE(model.node(array).children.isEmpty());
+}
+
+TEST(JsonTreeModel, ChangingArrayDisplayRebuildsTheTreeOnlyWhenNeeded)
+{
+    JsonTreeModel model;
+    model.feed(json(R"({"s":[{"v":1},{"v":2}]})"), 0);
+    int resets = 0;
+    QObject::connect(&model, &JsonTreeModel::modelReset, [&resets] { ++resets; });
+    model.setShowArrayElements(true);
+    EXPECT_EQ(resets, 0);
+    model.setShowArrayElements(false);
+    EXPECT_EQ(resets, 1);
+    EXPECT_EQ(model.nodeCount(), 0);
+    model.feed(json(R"({"s":[{"v":1},{"v":2}]})"), ms(100));
+    EXPECT_EQ(valueAt(model, QStringLiteral("s.v")), QStringLiteral("2"));
+    model.setShowArrayElements(true);
+    EXPECT_EQ(resets, 2);
+    EXPECT_EQ(model.nodeCount(), 0);
 }
 
 TEST(JsonTreeModel, IdentityKeySplitsArrayIntoBranches)
@@ -137,11 +265,10 @@ TEST(JsonTreeModel, ElementWithoutIdentityKeyGetsItsOwnBranch)
 {
     JsonTreeModel model;
     model.setIdentityKey(QStringLiteral("id"));
-    model.feed(json(R"({"s":[{"v":10}]})"), 0);
+    model.feed(json(R"({"s":[{"v":10},{"v":20}]})"), 0);
 
-    const QString path = QStringLiteral("s.") + JsonTreeModel::noIdentityName()
-        + QStringLiteral(".v");
-    EXPECT_EQ(valueAt(model, path), QStringLiteral("10"));
+    EXPECT_EQ(valueAt(model, QStringLiteral("s.[0].v")), QStringLiteral("10"));
+    EXPECT_EQ(valueAt(model, QStringLiteral("s.[1].v")), QStringLiteral("20"));
 }
 
 TEST(JsonTreeModel, ChangingIdentityKeyRebuildsTheTree)
@@ -175,12 +302,12 @@ TEST(JsonTreeModel, RepeatedIdentityInOneDocumentCountsOnce)
 TEST(JsonTreeModel, RateMatchesTheDocumentInterval)
 {
     JsonTreeModel model;
-    for (int i = 0; i < 10; ++i)
+    for (int i = 0; i < 20; ++i)
         model.feed(json(R"({"v":1})"), ms(100 * i));
 
     const int node = findPath(model, QStringLiteral("v"));
     ASSERT_GE(node, 0);
-    EXPECT_NEAR(model.rate(node, ms(900)), 10.0, 0.5);
+    EXPECT_NEAR(model.rate(node, ms(1900)), 10.0, 0.5);
 }
 
 TEST(JsonTreeModel, FirstDocumentGivesNoRate)
@@ -194,23 +321,119 @@ TEST(JsonTreeModel, FirstDocumentGivesNoRate)
     EXPECT_DOUBLE_EQ(model.rate(node, 0), 0.0);
 }
 
+TEST(JsonTreeModel, BatchedDocumentsAreAveragedAcrossTimeInsteadOfIndividualReads)
+{
+    JsonTreeModel model;
+    for (int burst = 0; burst < 6; ++burst) {
+        for (int document = 0; document < 5; ++document) {
+            model.feed(json(R"({"v":1})"), ms(500 * burst));
+            const int node = findPath(model, QStringLiteral("v"));
+            ASSERT_GE(node, 0);
+            if (burst >= 2) {
+                EXPECT_NEAR(model.rate(node, ms(500 * burst)), 10.0, 0.01);
+                EXPECT_NEAR(model.rate(node, ms(500 * burst + 450)), 10.0, 0.01);
+            }
+        }
+    }
+}
+
+TEST(JsonTreeModel, SmallArrivalDelayDoesNotMakeRateAndPeriodOscillate)
+{
+    JsonTreeModel model;
+    for (int i = 0; i < 11; ++i)
+        model.feed(json(R"({"v":1})"), ms(100 * i));
+    const int node = findPath(model, QStringLiteral("v"));
+    ASSERT_GE(node, 0);
+    EXPECT_NEAR(model.rate(node, ms(1000)), 10.0, 0.01);
+    EXPECT_NEAR(model.rate(node, ms(1150)), 10.0, 0.01);
+    EXPECT_NEAR(model.rate(node, ms(1250)), 10.0, 0.01);
+    EXPECT_NEAR(model.rate(node, ms(2250)), 4.0, 0.01);
+}
+
+TEST(JsonTreeModel, FirstMeasurementIncludesWholeBatchBeforeWindowBoundary)
+{
+    JsonTreeModel model;
+    model.feed(json(R"({"v":1})"), ms(0));
+    for (int i = 0; i < 9; ++i)
+        model.feed(json(R"({"v":1})"), ms(500));
+    model.feed(json(R"({"v":1})"), ms(1000));
+    const int node = findPath(model, QStringLiteral("v"));
+    ASSERT_GE(node, 0);
+    EXPECT_NEAR(model.rate(node, ms(1000)), 10.0, 0.01);
+}
+
+TEST(JsonTreeModel, InitialRateAppearsWhenShortStreamStopsBeforeWindowEnds)
+{
+    JsonTreeModel model;
+    model.feed(json(R"({"v":1})"), ms(0));
+    model.feed(json(R"({"v":1})"), ms(100));
+    const int node = findPath(model, QStringLiteral("v"));
+    ASSERT_GE(node, 0);
+    EXPECT_DOUBLE_EQ(model.rate(node, ms(999)), 0.0);
+    EXPECT_NEAR(model.rate(node, ms(1000)), 2.0, 0.01);
+    EXPECT_NEAR(model.rate(node, ms(2000)), 1.0, 0.01);
+}
+
+TEST(JsonTreeModel, AveragedRateAdaptsToARealChangeInSpeed)
+{
+    JsonTreeModel model;
+    for (int i = 0; i < 20; ++i)
+        model.feed(json(R"({"v":1})"), ms(100 * i));
+    for (int i = 1; i <= 25; ++i)
+        model.feed(json(R"({"v":1})"), ms(1900 + 200 * i));
+    const int node = findPath(model, QStringLiteral("v"));
+    ASSERT_GE(node, 0);
+    EXPECT_GT(model.rate(node, ms(6900)), 4.9);
+    EXPECT_LT(model.rate(node, ms(6900)), 6.0);
+}
+
+TEST(JsonTreeModel, ConfiguredStaleTimeoutControlsStatusAndPruning)
+{
+    JsonTreeModel model;
+    model.setStaleTimeoutMs(5000);
+    model.feed(json(R"({"old":1})"), ms(0));
+    model.feed(json(R"({"fresh":2})"), ms(4900));
+    const int old = findPath(model, QStringLiteral("old"));
+    const int fresh = findPath(model, QStringLiteral("fresh"));
+    ASSERT_GE(old, 0);
+    ASSERT_GE(fresh, 0);
+    EXPECT_FALSE(model.isStale(old, ms(4999)));
+    EXPECT_TRUE(model.isStale(old, ms(5000)));
+    EXPECT_FALSE(model.isStale(fresh, ms(5000)));
+    EXPECT_EQ(model.pruneStale(ms(5000)).size(), 1);
+    EXPECT_EQ(findPath(model, QStringLiteral("old")), -1);
+    EXPECT_EQ(findPath(model, QStringLiteral("fresh")), fresh);
+}
+
+TEST(JsonTreeModel, ConfiguredStaleTimeoutAppliesToSlowFields)
+{
+    JsonTreeModel model;
+    model.setStaleTimeoutMs(2000);
+    model.feed(json(R"({"slow":1})"), ms(0));
+    model.feed(json(R"({"slow":2})"), ms(10000));
+    const int node = findPath(model, QStringLiteral("slow"));
+    ASSERT_GE(node, 0);
+    EXPECT_FALSE(model.isStale(node, ms(11999)));
+    EXPECT_TRUE(model.isStale(node, ms(12000)));
+}
+
 TEST(JsonTreeModel, RateDecaysWhileTheFieldIsSilent)
 {
     // Замершее поле обязано быть видно, а отдельной колонки «когда обновлялось» нет — эту
     // работу делает падающая частота.
     JsonTreeModel model;
-    for (int i = 0; i < 10; ++i)
+    for (int i = 0; i < 11; ++i)
         model.feed(json(R"({"v":1})"), ms(100 * i));
 
     const int node = findPath(model, QStringLiteral("v"));
     ASSERT_GE(node, 0);
 
-    const double live = model.rate(node, ms(900));
-    const double after5s = model.rate(node, ms(900) + ms(5000));
-    const double after100s = model.rate(node, ms(900) + ms(100000));
+    const double live = model.rate(node, ms(1000));
+    const double after5s = model.rate(node, ms(1000) + ms(5000));
+    const double after100s = model.rate(node, ms(1000) + ms(100000));
 
-    EXPECT_NEAR(after5s, 0.2, 0.01);
-    EXPECT_NEAR(after100s, 0.01, 0.001);
+    EXPECT_NEAR(after5s, 0.25, 0.01);
+    EXPECT_NEAR(after100s, 0.0101, 0.001);
     // Строго убывает, без скачка в точке перехода к затуханию.
     EXPECT_GT(live, after5s);
     EXPECT_GT(after5s, after100s);
@@ -359,10 +582,10 @@ TEST(JsonTreeModel, TopLevelArrayIsAccepted)
 TEST(JsonTreeModel, MaxRateIsCachedBetweenCloseCalls)
 {
     JsonTreeModel model;
-    for (int i = 0; i < 10; ++i)
+    for (int i = 0; i < 11; ++i)
         model.feed(json(R"({"v":1})"), ms(100 * i));
 
-    const qint64 now = ms(900);
+    const qint64 now = ms(1000);
     const double first = model.maxRate(now);
     // Второй вызов почти в тот же момент обязан вернуть то же число, не обходя арену заново.
     EXPECT_DOUBLE_EQ(model.maxRate(now + ms(1)), first);

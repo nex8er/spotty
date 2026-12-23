@@ -18,8 +18,8 @@
  * \note Всё, что сказано в #SPOTTY_API_VERSION про ломающие изменения, действует и здесь,
  *       включая добавление виртуального метода в конец класса.
  */
-/// \brief Версия 15 добавляет уведомление об обновлении открытой строки терминала.
-#define SPOTTY_UI_API_VERSION 15
+/// \brief Версия 16 учитывает изменение раскладки JsonTreeModel и JsonNode в основном SDK.
+#define SPOTTY_UI_API_VERSION 16
 
 /**
  * \def SPOTTY_PANEL_PLUGIN_IID
@@ -53,6 +53,8 @@
 // (три поля в конце), а панельные плагины возвращают её из IPanelPlugin::settingsSchema(), то
 // есть дотянулось и до панельного ABI — как уже было при SPOTTY_API_VERSION 2. Панельная версия
 // поэтому поднята вместе с основной.
-static_assert(SPOTTY_API_VERSION == 5,
+// Версия 6 — настройка отсутствующего поля и усреднение периодичности, меняющие раскладку
+// JsonTreeModel и JsonNode, доступных панельным плагинам; панельная версия поднята до 16.
+static_assert(SPOTTY_API_VERSION == 6,
               "SPOTTY_API_VERSION changed: review the panel SDK, bump "
               "SPOTTY_UI_API_VERSION if the change reaches it, and update this assert");

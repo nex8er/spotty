@@ -17,7 +17,7 @@ class JsonTreeModel;
  * Свободной функцией, а не методом: её проверяют тестом без единой отрисовки, тогда как
  * проверять раскладку пикселями бесполезно — она зависит от стиля и таблицы стилей.
  */
-QString formatRate(double hertz);
+QString formatRate(double hertz, bool periodMs = false);
 
 /**
  * \class JsonRateDelegate
@@ -77,6 +77,10 @@ public:
     void setFlashEnabled(bool enabled) { m_flash = enabled; }
     bool flashEnabled() const { return m_flash; }
 
+    /// \brief Выводить период в миллисекундах вместо частоты в герцах.
+    void setPeriodMs(bool enabled) { m_periodMs = enabled; }
+    bool periodMs() const { return m_periodMs; }
+
     /// \brief Сколько горит вспышка; значение зажимается в [kMinFlashMs, kMaxFlashMs].
     void setFlashDurationMs(int milliseconds);
     int flashDurationMs() const { return m_flashMs; }
@@ -110,6 +114,7 @@ private:
     QColor m_base;
 
     bool m_flash = true;
+    bool m_periodMs = false;
     int m_flashMs = kDefaultFlashMs;
     qint64 m_frameNs = 0;
 };

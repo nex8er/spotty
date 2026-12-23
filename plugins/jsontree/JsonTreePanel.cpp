@@ -35,6 +35,7 @@ constexpr int kToolGlyphSize = 16;
 // Ключи настроек вида; должны совпадать со схемой в JsonTreePlugin::settingsSchema().
 constexpr auto kKeyFlash = "flashOnChange";
 constexpr auto kKeyFlashMs = "flashMs";
+constexpr auto kKeyRateUnit = "rateUnit";
 
 /// \brief Готовые длительности вспышки в меню правой кнопки, мс.
 constexpr int kFlashPresets[] = {100, 200, 400, 700, 1200};
@@ -84,8 +85,7 @@ JsonTreePanel::JsonTreePanel(IPanelHost *panelHost, JsonTreeModel *model, QHash<
     buttons->addStretch(1);
     content()->addLayout(buttons);
 
-    // Полоса предупреждения о достигнутом пределе: в девяти случаях из десяти причина в
-    // незаданном ключе идентификации массива, поэтому она названа прямо здесь.
+    // Предупреждение остаётся видимым, пока предел мешает добавлять поля.
     m_warning = new QLabel(this);
     m_warning->setObjectName(QStringLiteral("hintLabel"));
     m_warning->setWordWrap(true);
@@ -163,10 +163,13 @@ void JsonTreePanel::settingsReset()
     // Настройки модели применяет плагин: он подписан на тот же сигнал и владеет моделью,
     // которая живёт дольше панели. Здесь — только то, что относится к показу.
     applyViewSettings();
+    m_view->refreshStaleState();
 }
 
 void JsonTreePanel::applyViewSettings()
 {
+    m_view->setPeriodMs(host()->value(QLatin1String(kKeyRateUnit),
+                                      QStringLiteral("hz")).toString() == QLatin1String("ms"));
     const bool flash = host()->value(QLatin1String(kKeyFlash), true).toBool();
     m_view->setFlashEnabled(flash);
     // Кнопка отражает то же состояние, что и настройка, но её собственный обработчик пишет
@@ -257,9 +260,8 @@ void JsonTreePanel::updateStatus()
                              .arg(m_model->rejectedPaths()));
 
     if (m_model->truncated()) {
-        m_warning->setText(tr("Node limit reached (%1). New fields are ignored. If the "
-                              "stream contains arrays, set the array identity field in "
-                              "settings — otherwise every element makes its own branch.")
+        m_warning->setText(tr("Node limit reached (%1). New fields are ignored. Increase the "
+                              "field limit in settings or remove fields that stopped arriving.")
                                .arg(m_model->maxNodes()));
         m_warning->show();
     } else {

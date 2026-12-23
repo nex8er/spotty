@@ -18,23 +18,19 @@ namespace {
 /**
  * \brief Вес нового интервала в сглаживании.
  *
- * Четверть: на первых отсчётах число садится быстро, дальше дрожание отдельного интервала
- * почти не двигает показанную частоту. Меньше — реакция на смену темпа становится вялой,
- * больше — цифра пляшет на каждой строке.
+ * Усредняются уже интервалы за окно: так порции с разным числом документов не искажают
+ * измерение, а реальное изменение скорости становится заметно за несколько окон.
  */
-constexpr double kIntervalAlpha = 0.25;
+constexpr double kIntervalAlpha = 0.35;
 
-/// \brief Наименьший учитываемый интервал: два документа в одну наносекунду дали бы бесконечность.
-constexpr qint64 kMinIntervalNs = 1000;
+/// \brief Длительность окна для устойчивого измерения.
+constexpr qint64 kRateWindowNs = 1'000'000'000;
 
 /// \brief Как часто пересчитывается наибольшая частота.
 constexpr qint64 kMaxRateCacheNs = 200'000'000;
 
-/// \brief Ниже этого порога поле считается замершим независимо от своего интервала.
-constexpr qint64 kStaleFloorNs = 3'000'000'000;
-
-/// \brief Во столько раз простой должен превысить обычный интервал, чтобы поле сочли замершим.
-constexpr int kStaleFactor = 20;
+/// \brief Перевод миллисекунд настройки в наносекунды отметок.
+constexpr qint64 kMsToNs = 1'000'000;
 
 /// \brief Предел длины свёрнутого значения: дальше строка всё равно не читается.
 constexpr int kCompactLimit = 120;
@@ -44,6 +40,18 @@ constexpr int kNumberPrecision = 6;
 
 /// \brief Наибольшее целое, представимое double точно.
 constexpr double kExactIntegerLimit = 9007199254740992.0; // 2^53
+
+/// \brief Массив объектов можно объединить по полям; смешанный надо показать целиком.
+bool isObjectArray(const QJsonArray &array)
+{
+    if (array.isEmpty())
+        return false;
+    for (const QJsonValue &value : array) {
+        if (!value.isObject())
+            return false;
+    }
+    return true;
+}
 
 } // namespace
 
@@ -84,13 +92,21 @@ double JsonTreeModel::rate(int index, qint64 nowNs) const
 
     const JsonNode &n = m_nodes.at(index);
     // Одного прихода мало: интервала ещё не существует, и любое число было бы выдумкой.
-    if (n.updates < 2 || n.avgIntervalNs <= 0.0)
+    if (n.updates < 2)
         return 0.0;
+    if (n.avgIntervalNs <= 0.0) {
+        // Если поток оборвался до конца первого окна, не ждать следующего документа
+        // бесконечно: после секунды показать темп за время, прошедшее с первого прихода.
+        const qint64 elapsed = nowNs - n.rateWindowStartNs;
+        if (n.rateWindowEvents < 2 || elapsed < kRateWindowNs)
+            return 0.0;
+        return double(n.rateWindowEvents) * 1e9 / double(elapsed);
+    }
 
     const double idle = double(qMax<qint64>(nowNs - n.lastUpdateNs, 0));
-    // Здесь вся суть затухания: пока данные идут, простой меньше среднего интервала и
-    // ничего не меняет; как только поток встал — знаменатель растёт вместе с простоем.
-    return 1e9 / qMax(n.avgIntervalNs, idle);
+    // Задержка до одного окна обычна для пакетной доставки. После неё значение плавно
+    // убывает, чтобы остановившийся поток не казался активным.
+    return 1e9 / qMax(n.avgIntervalNs, idle - double(kRateWindowNs));
 }
 
 double JsonTreeModel::maxRate(qint64 nowNs) const
@@ -120,10 +136,12 @@ bool JsonTreeModel::isStale(int index, qint64 nowNs) const
     if (n.updates == 0)
         return true;
 
-    const qint64 idle = nowNs - n.lastUpdateNs;
-    const qint64 threshold =
-        qMax(kStaleFloorNs, qint64(n.avgIntervalNs) * kStaleFactor);
-    return idle > threshold;
+    return nowNs - n.lastUpdateNs >= qint64(m_staleTimeoutMs) * kMsToNs;
+}
+
+void JsonTreeModel::setStaleTimeoutMs(int milliseconds)
+{
+    m_staleTimeoutMs = qMax(1, milliseconds);
 }
 
 qint64 JsonTreeModel::nsSinceChange(int index, qint64 nowNs) const
@@ -141,8 +159,15 @@ void JsonTreeModel::setIdentityKey(const QString &key)
     if (m_identityKey == trimmed)
         return;
     m_identityKey = trimmed;
-    // Прежнее дерево построено по другому правилу: в нём ветки массива либо схлопнуты, либо
-    // разведены по старому ключу. Пересобрать одно в другое нельзя — только заново.
+    // Ветки массива построены по позициям или прежнему ключу; пересобрать их нельзя.
+    clear();
+}
+
+void JsonTreeModel::setShowArrayElements(bool show)
+{
+    if (m_showArrayElements == show)
+        return;
+    m_showArrayElements = show;
     clear();
 }
 
@@ -210,8 +235,7 @@ int JsonTreeModel::ensureChild(int parent, const QString &name, JsonNodeKind kin
 void JsonTreeModel::touch(int index, qint64 monotonicNs)
 {
     JsonNode &n = m_nodes[index];
-    // Один документ — одно обновление пути. Иначе схлопнутый массив из десяти элементов
-    // накрутил бы полю десятикратную частоту, которой в потоке нет.
+    // Один документ — одно обновление пути, даже если в нём повторяется идентификатор.
     if (n.epoch == m_epoch)
         return;
     n.epoch = m_epoch;
@@ -219,27 +243,43 @@ void JsonTreeModel::touch(int index, qint64 monotonicNs)
     if (n.updates == 0) {
         n.lastUpdateNs = monotonicNs;
         n.lastChangeNs = monotonicNs;
+        n.rateWindowStartNs = monotonicNs;
+        n.rateWindowEvents = 1;
     } else {
-        const qint64 dt = qMax(monotonicNs - n.lastUpdateNs, kMinIntervalNs);
-        n.avgIntervalNs = (n.updates == 1)
-                              ? double(dt)
-                              : (1.0 - kIntervalAlpha) * n.avgIntervalNs
-                                  + kIntervalAlpha * double(dt);
+        const qint64 elapsed = monotonicNs - n.rateWindowStartNs;
+        if (elapsed < 0) {
+            n.rateWindowStartNs = monotonicNs;
+            n.rateWindowEvents = 1;
+            n.avgIntervalNs = 0.0;
+        } else if (elapsed >= kRateWindowNs) {
+            // Сначала закрываем старое окно, затем относим новый документ к следующему.
+            // Вся пачка с одинаковым временем остаётся в одном окне, включая первый пакет.
+            const double interval = double(elapsed) / double(n.rateWindowEvents);
+            n.avgIntervalNs = n.avgIntervalNs <= 0.0
+                                  ? interval
+                                  : (1.0 - kIntervalAlpha) * n.avgIntervalNs
+                                        + kIntervalAlpha * interval;
+            n.rateWindowStartNs = monotonicNs;
+            n.rateWindowEvents = 1;
+        } else
+            ++n.rateWindowEvents;
         n.lastUpdateNs = monotonicNs;
     }
     ++n.updates;
     m_maxRateValid = false;
 }
 
-void JsonTreeModel::setNodeValue(int index, const QString &text, qint64 monotonicNs)
+void JsonTreeModel::setNodeValue(int index, const QString &text, qint64 monotonicNs,
+                                 int arraySize)
 {
     JsonNode &n = m_nodes[index];
-    if (n.value == text)
+    if (n.value == text && n.arraySize == arraySize)
         return;
 
-    // Отметка двигается только на смене текста: поле, честно рапортующее одно и то же сто
-    // раз в секунду, иначе превратилось бы в стробоскоп.
+    // Отметка двигается только при смене текста или длины массива: одинаковые данные,
+    // приходящие сто раз в секунду, иначе превратили бы поле в стробоскоп.
     n.value = text;
+    n.arraySize = arraySize;
     n.lastChangeNs = monotonicNs;
     m_dirty.append(index);
 }
@@ -330,8 +370,10 @@ bool JsonTreeModel::feed(const QJsonDocument &document, qint64 monotonicNs)
         mergeObject(0, document.object(), monotonicNs, 1);
     } else {
         const QJsonArray array = document.array();
-        // Массив на верхнем уровне вливается в корень так же, как вложенный — в свою ветку.
-        mergeArray(0, array, monotonicNs, 1);
+        if (!m_showArrayElements && !isObjectArray(array))
+            mergeValue(0, QStringLiteral("[]"), array, monotonicNs, 1);
+        else
+            mergeArray(0, array, monotonicNs, 1);
     }
 
     if (m_added)
@@ -365,6 +407,7 @@ void JsonTreeModel::mergeValue(int parent, const QString &name, const QJsonValue
             // «заглушка» сама оказалась бы на запрещённой глубине.
             setNodeValue(node, compactText(value), ns);
         } else {
+            setNodeValue(node, {}, ns);
             mergeObject(node, object, ns, depth + 1);
         }
         return;
@@ -377,12 +420,14 @@ void JsonTreeModel::mergeValue(int parent, const QString &name, const QJsonValue
         // его по индексам значило бы разобрать понятие на буквы. К тому же индекс не
         // является именем: стоит массиву поменять длину, и значения переезжают между
         // ветками, а частота каждой становится ложью.
-        if (array.isEmpty() || isScalarArray(array)) {
+        if (array.isEmpty() || isScalarArray(array)
+            || (!m_showArrayElements && !isObjectArray(array))) {
             const int node = ensureChild(parent, name, JsonNodeKind::Compact, depth);
             if (node < 0)
                 return;
             touch(node, ns);
-            setNodeValue(node, array.isEmpty() ? QStringLiteral("[]") : compactText(value), ns);
+            setNodeValue(node, array.isEmpty() ? QStringLiteral("[]") : compactText(value),
+                         ns, int(array.size()));
             return;
         }
 
@@ -391,9 +436,11 @@ void JsonTreeModel::mergeValue(int parent, const QString &name, const QJsonValue
             return;
         touch(node, ns);
         if (depth >= m_maxDepth)
-            setNodeValue(node, compactText(value), ns);
-        else
+            setNodeValue(node, compactText(value), ns, int(array.size()));
+        else {
+            setNodeValue(node, {}, ns, int(array.size()));
             mergeArray(node, array, ns, depth + 1);
+        }
         return;
     }
 
@@ -418,16 +465,15 @@ void JsonTreeModel::mergeArray(int node, const QJsonArray &array, qint64 ns, int
 
         const QJsonObject object = value.toObject();
 
-        if (m_identityKey.isEmpty()) {
-            // Схлопывание: элементы вливаются в саму ветку массива, и поле показывает
-            // значение из последнего. Частоту это не накручивает — её держит эпоха.
+        if (!m_showArrayElements) {
             mergeObject(node, object, ns, depth);
             continue;
         }
 
         const QJsonValue identity = object.value(m_identityKey);
-        const QString branchName =
-            identity.isUndefined() ? noIdentityName() : formatScalar(identity);
+        const QString branchName = m_identityKey.isEmpty() || identity.isUndefined()
+                                       ? u'[' + QString::number(position) + u']'
+                                       : formatScalar(identity);
         const int branch = ensureChild(node, branchName, JsonNodeKind::Object, depth);
         if (branch < 0)
             continue;

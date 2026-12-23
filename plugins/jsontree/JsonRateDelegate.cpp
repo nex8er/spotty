@@ -30,12 +30,18 @@ constexpr double kBarStrength = 0.45;
 
 } // namespace
 
-QString formatRate(double hertz)
+QString formatRate(double hertz, bool periodMs)
 {
     // Ноль — это «частоты ещё нет», а не «ноль герц»: поле приходило меньше двух раз.
     // Прочерк отличает это состояние от честно измеренной низкой частоты.
     if (hertz <= 0.0)
         return QStringLiteral("—");
+    if (periodMs) {
+        const double milliseconds = 1000.0 / hertz;
+        const int precision = milliseconds >= 100.0 ? 0 : milliseconds >= 10.0 ? 1
+                                                : milliseconds >= 1.0 ? 2 : 3;
+        return QString::number(milliseconds, 'f', precision);
+    }
     if (hertz >= 10.0)
         return QString::number(qRound(hertz));
     return QString::number(hertz, 'f', 1);
@@ -138,7 +144,7 @@ void JsonRateDelegate::paint(QPainter *painter, const QStyleOptionViewItem &opti
 
         painter->setPen(textColor);
         painter->drawText(option.rect.adjusted(0, 0, -kBarPadding, 0),
-                          Qt::AlignRight | Qt::AlignVCenter, formatRate(rate));
+                          Qt::AlignRight | Qt::AlignVCenter, formatRate(rate, m_periodMs));
         painter->restore();
         return;
     }

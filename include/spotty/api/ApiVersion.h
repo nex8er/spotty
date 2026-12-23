@@ -26,6 +26,9 @@
  *
  * \par История
  *
+ * - **6** — настраиваемый срок отсутствия поля, режим массивов с их размером и усреднение
+ *   периодичности в
+ *   spotty::JsonTreeModel: изменилась раскладка публичных типов JsonTreeModel и JsonNode.
  * - **5** — устройства, которые заводит сам пользователь: spotty::IInterfacePlugin::supportsUserDevices()
  *   и spotty::IInterfacePlugin::describeUserDevice() (подключение по сети, у которого нет
  *   ни порта в системе, ни серийного номера, чтобы его перечислить), spotty::IInterfacePlugin::setDataDirectory()
@@ -51,7 +54,7 @@
  *   раскладку SettingsSchema.
  * - **1** — первый выпуск.
  */
-#define SPOTTY_API_VERSION 5
+#define SPOTTY_API_VERSION 6
 
 /**
  * \def SPOTTY_INTERFACE_PLUGIN_IID

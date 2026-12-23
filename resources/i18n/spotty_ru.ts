@@ -1354,8 +1354,8 @@ Paths rejected by limits: %5</source>
 Отвергнуто пределами: %5</translation>
     </message>
     <message>
-        <source>Node limit reached (%1). New fields are ignored. If the stream contains arrays, set the array identity field in settings — otherwise every element makes its own branch.</source>
-        <translation>Достигнут предел полей (%1). Новые поля не добавляются. Если в потоке есть массивы, задайте в настройках ключ идентификации — иначе каждый элемент заводит свою ветку.</translation>
+        <source>Node limit reached (%1). New fields are ignored. Increase the field limit in settings or remove fields that stopped arriving.</source>
+        <translation>Достигнут предел полей (%1). Новые поля не добавляются. Увеличьте предел в настройках или удалите поля, которые перестали приходить.</translation>
     </message>
     <message>
         <source>Copy path</source>
@@ -1377,6 +1377,14 @@ Paths rejected by limits: %5</source>
         <translation>JSON</translation>
     </message>
     <message>
+        <source>Show array elements</source>
+        <translation>Показывать элементы массивов</translation>
+    </message>
+    <message>
+        <source>When disabled, object arrays are combined into one branch showing the last values. Changing this setting clears the tree.</source>
+        <translation>Если выключено, объекты массива объединяются в одну ветку с последними значениями полей. Изменение этой настройки очищает дерево.</translation>
+    </message>
+    <message>
         <source>Array identity field</source>
         <translation>Ключ идентификации массива</translation>
     </message>
@@ -1385,8 +1393,8 @@ Paths rejected by limits: %5</source>
         <translation>Данные</translation>
     </message>
     <message>
-        <source>Objects inside an array are told apart by this field, for example id. Leave it empty to collapse the array into a single branch showing the last element&apos;s values.</source>
-        <translation>По этому полю различаются объекты внутри массива — например, id. Пустое значение схлопывает массив в одну ветку со значениями последнего элемента.</translation>
+        <source>Objects inside an array are told apart by this field, for example id. If the key is empty or missing from an element, its position is used; reordering the array changes which object belongs to each position. This applies when array elements are shown.</source>
+        <translation>По этому полю различаются объекты внутри массива — например, id. Если ключ пуст или отсутствует в элементе, используется позиция; при изменении порядка позиции могут соответствовать другим объектам. Это действует, когда элементы массивов показываются отдельно.</translation>
     </message>
     <message>
         <source>Field limit</source>
@@ -1407,6 +1415,14 @@ Paths rejected by limits: %5</source>
     <message>
         <source>Children per branch</source>
         <translation>Детей на ветку</translation>
+    </message>
+    <message>
+        <source>Mark field absent after</source>
+        <translation>Считать поле отсутствующим через</translation>
+    </message>
+    <message>
+        <source>Fields are dimmed after this time without updates. The hide and remove buttons use the same limit.</source>
+        <translation>Если поле не обновляется это время, оно приглушается. Кнопки скрытия и удаления используют тот же срок.</translation>
     </message>
     <message>
         <source>Multi-line JSON limit</source>
@@ -1437,6 +1453,18 @@ Paths rejected by limits: %5</source>
         <translation>Иначе потерянная закрывающая скобка проглотит весь последующий поток.</translation>
     </message>
     <message>
+        <source>Field update unit</source>
+        <translation>Единица периодичности полей</translation>
+    </message>
+    <message>
+        <source>Hertz (Hz)</source>
+        <translation>Герцы (Гц)</translation>
+    </message>
+    <message>
+        <source>Milliseconds (ms)</source>
+        <translation>Миллисекунды (мс)</translation>
+    </message>
+    <message>
         <source>Flash a field when its value changes</source>
         <translation>Подсвечивать поле при изменении значения</translation>
     </message>
@@ -1459,6 +1487,14 @@ Paths rejected by limits: %5</source>
 </context>
 <context>
     <name>spotty::JsonTreeView</name>
+    <message numerus="yes">
+        <source>%n element(s)</source>
+        <translation>
+            <numerusform>%n элемент</numerusform>
+            <numerusform>%n элемента</numerusform>
+            <numerusform>%n элементов</numerusform>
+        </translation>
+    </message>
     <message>
         <source>Field</source>
         <translation>Поле</translation>
@@ -1468,8 +1504,12 @@ Paths rejected by limits: %5</source>
         <translation>Значение</translation>
     </message>
     <message>
-        <source>Rate</source>
-        <translation>Частота</translation>
+        <source>Rate (Hz)</source>
+        <translation>Частота (Гц)</translation>
+    </message>
+    <message>
+        <source>Period (ms)</source>
+        <translation>Период (мс)</translation>
     </message>
 </context>
 <context>
