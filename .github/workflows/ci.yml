@@ -38,7 +38,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [ci/windows-diagnostics]
     # Без этого фильтра пуш тега вообще не запустил бы workflow: branches: сама по себе
     # пропускает только пуши в ветки, тег под неё не подпадает. package и release ждут
     # именно тега (см. их if: ниже).
@@ -113,7 +113,7 @@ jobs:
             build="$linux,$mac_arm,$mac_intel,$windows"
             pack="$mac_arm,$mac_intel,$windows,$linux"
           else
-            build="$mac_arm,$windows"
+            build="$windows"
             pack="$mac_arm,$windows"
           fi
 
@@ -210,7 +210,15 @@ jobs:
         # модуль Qt всё равно выбирается при создании QCoreApplication.
         env:
           QT_QPA_PLATFORM: offscreen
-        run: ctest --test-dir build --output-on-failure --timeout 120
+        shell: bash
+        run: |
+          set +e
+          ctest --test-dir build --output-on-failure --timeout 120 2>&1 | tee ctest-output.txt
+          result=${PIPESTATUS[0]}
+          if [ "$result" -ne 0 ]; then
+            python tools/ci_test_diagnostics.py ctest-output.txt
+          fi
+          exit "$result"
 
       # Вторая половина гибрида проверяется отдельно: обычная сборка не докажет, что
       # плагины линкуются внутрь, а именно этот режим идёт в релиз.
