@@ -254,7 +254,7 @@ SettingsSchema JsonTreePlugin::settingsSchema() const
 
     schema.add(SettingsField{
         .key = QStringLiteral("flashOnChange"),
-        .label = tr("Flash a field when its value changes"),
+        .label = tr("Flash changed fields"),
         .group = tr("View"),
         .type = SettingsField::Toggle,
         .defaultValue = true,

@@ -1465,8 +1465,8 @@ Paths rejected by limits: %5</source>
         <translation>Миллисекунды (мс)</translation>
     </message>
     <message>
-        <source>Flash a field when its value changes</source>
-        <translation>Подсвечивать поле при изменении значения</translation>
+        <source>Flash changed fields</source>
+        <translation>Подсвечивать изменения</translation>
     </message>
     <message>
         <source>View</source>
